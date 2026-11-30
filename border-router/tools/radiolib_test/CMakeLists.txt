@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.18)
+project(rl_test CXX)
+set(CMAKE_CXX_STANDARD 20)
+add_subdirectory(/opt/RadioLib ${CMAKE_BINARY_DIR}/RadioLib)
+add_executable(rl_test main.cpp)
+target_compile_definitions(rl_test PRIVATE RADIOLIB_GODMODE=1)
+target_link_libraries(rl_test RadioLib lgpio)
