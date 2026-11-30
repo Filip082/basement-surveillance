@@ -118,23 +118,31 @@ class SX1262:
 
     def _init_radio(self) -> None:
         c, phy = self._cfg, self._phy
+        # Order mirrors RadioLib's begin(), which is known to start this module's TCXO:
+        # TCXO first, calibrate, and only THEN the DC-DC regulator.
         self.reset()
+        self._spi.xfer2([0x00])                                       # NOP: wake-up after reset
+        self._wait_busy(2.0)
         self._cmd(SET_STANDBY, b"\x00")                               # STDBY_RC
-        self._probe()
-        self._cmd(SET_REGULATOR, b"\x01" if c.regulator == "dcdc" else b"\x00")
+        self._cmd(GET_DEV_ERRORS, b"\x00", 2)
         if c.tcxo_code is not None:
             ticks = int(c.tcxo_delay_ms * 64)                         # unit = 15.625 us
             self._cmd(SET_DIO3_TCXO, bytes([c.tcxo_code, (ticks >> 16) & 0xFF, (ticks >> 8) & 0xFF, ticks & 0xFF]))
-            time.sleep(max(0.01, 2 * c.tcxo_delay_ms / 1000))         # TCXO start-up
+        self._cmd(SET_BUF_BASE, b"\x00\x00")
+        self._cmd(SET_PKT_TYPE, b"\x01")                              # LoRa
+        self._cmd(0x93, b"\x20")                                      # fallback mode = STDBY_RC
+        self._cmd(0x88, bytes([0x03, 0x16, 0x0A, 0x00, 0x00, 0x00, 0x00]))  # SetCadParams
+        self._cmd(CLR_IRQ, b"\x43\xFF")
+        self._cmd(SET_DIO_IRQ, b"\x00" * 8)
         self._cmd(CALIBRATE, b"\x7F")
-        time.sleep(0.05)
+        time.sleep(0.005)
         self._wait_busy(2.0)
         err = self.device_errors()
         if err & 0x20:
             log.warning("clock did not start during calibration (device errors 0x%04x)", err)
         self._cmd(CLR_DEV_ERRORS, b"\x00\x00")
-        self._cmd(SET_STANDBY, b"\x00")
-        time.sleep(0.005)
+        self._cmd(SET_REGULATOR, b"\x01" if c.regulator == "dcdc" else b"\x00")
+        self._probe()
         err = self.device_errors()
         if err:
             log.warning("radio device errors after init: 0x%04x", err)
@@ -144,7 +152,6 @@ class SX1262:
         self._cmd(SET_PA_CFG, bytes([0x04, 0x07, 0x00, 0x01]))        # +22 dBm capable PA
         self._cmd(SET_TX_PARAMS, bytes([c.tx_power_dbm & 0xFF, 0x04]))  # 200 us ramp
         self._write_reg(REG_TX_CLAMP, bytes([self._read_reg(REG_TX_CLAMP)[0] | 0x1E]))  # errata 15.2
-        self._cmd(SET_BUF_BASE, b"\x00\x00")
         ldro = 1 if phy.low_data_rate_optimize else 0
         self._cmd(SET_MOD_PARAMS, bytes([phy.sf, BW_CODE[phy.bw_khz], phy.cr, ldro]))
         bw = self._read_reg(REG_BW500_FIX)[0]
@@ -246,8 +253,11 @@ class SX1262:
 
     def _enter_rx(self) -> None:
         self._cmd(SET_STANDBY, b"\x00")
+        mask = IRQ_TX_DONE | IRQ_RX_DONE | IRQ_HDR_ERR | IRQ_CRC_ERR | IRQ_TIMEOUT
+        self._cmd(SET_DIO_IRQ, bytes([mask >> 8, mask & 0xFF]) + b"\x00" * 6)
         self._set_packet_params(255)
         self._clear_irq()
+        self._cmd(0xA0, b"\x00")                                      # LoRa symbol timeout = 0
         self._rf_sw(True)
         self._cmd(SET_RX, b"\xFF\xFF\xFF")  # continuous
         self._rx_on = True

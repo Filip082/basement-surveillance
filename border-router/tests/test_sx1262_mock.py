@@ -165,3 +165,28 @@ def test_tcxo_delay_encoding(monkeypatch):
 
 def test_rx_check_reports_ok(radio):
     assert radio.rx_check().startswith("RX OK")
+
+
+def test_diag_command_logs_raw_snapshots(monkeypatch, caplog):
+    from border_router import __main__ as entry
+    import border_router.sx1262 as driver
+
+    class DiagnosticRadio:
+        def __init__(self, cfg):
+            pass
+
+        def rx_check(self):
+            return "RX FAILED"
+
+        def diag(self):
+            return ["standby raw snapshot", "RX raw snapshot"]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(driver, "SX1262", DiagnosticRadio)
+    caplog.set_level("INFO", logger="router")
+
+    assert entry.main(["--diag"]) == 0
+    assert "standby raw snapshot" in caplog.text
+    assert "RX raw snapshot" in caplog.text
