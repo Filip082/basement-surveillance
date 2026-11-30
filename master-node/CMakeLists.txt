@@ -18,3 +18,11 @@ target_sources(app PRIVATE
     src/cam_wake.c
     src/noon_clock.c
 )
+
+# LoRa link + demo (needs the lora0 devicetree alias, i.e. the XIAO overlay)
+target_sources_ifdef(CONFIG_APP_LORA app PRIVATE
+    src/lora/lora_proto.c
+    src/lora/lora_link.c
+    src/lora/lora_radio.c
+)
+target_sources_ifdef(CONFIG_APP_LORA_DEMO app PRIVATE src/lora/lora_demo.c)

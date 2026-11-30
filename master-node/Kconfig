@@ -87,6 +87,114 @@ config APP_AUTO_REPAIR
 	  attempt is made. NOTE: with "Just Works" pairing this accepts whichever device
 	  answers, so switch it off in a product that must not re-pair silently.
 
+
+config APP_LORA
+	bool "LoRa link (Wio-SX1262, BS protocol 1)"
+	depends on LORA
+	default y
+	help
+	  Compiles src/lora/*. Needs the lora0 alias from boards/xiao_ble.overlay,
+	  so it is switched off for the nRF5340 DK (boards/nrf5340dk_nrf5340_cpuapp.conf).
+
+config APP_LORA_DEMO
+	bool "LoRa demo: send 'Hello world' every few seconds; main logic disabled"
+	depends on APP_LORA
+	default y
+	help
+	  main() runs only the demo. The camera/PIR/RTC logic is kept in main.c under
+	  #if !CONFIG_APP_LORA_DEMO. Set to n to get the normal firmware back.
+
+if APP_LORA
+
+menu "LoRa radio and protocol (must match border-router .env)"
+
+config APP_LORA_FREQ_HZ
+	int "Frequency (Hz)"
+	default 869525000
+	range 433000000 928000000
+	help
+	  EU868: 869.4-869.65 MHz allows 10 % duty cycle / 500 mW ERP, the 868.0-868.6
+	  MHz band only 1 %.
+
+config APP_LORA_SF
+	int "Spreading factor"
+	default 9
+	range 7 12
+
+config APP_LORA_BW_KHZ
+	int "Bandwidth (kHz): 125, 250 or 500"
+	default 125
+
+config APP_LORA_TX_POWER_DBM
+	int "TX power (dBm)"
+	default 14
+	range -9 22
+
+config APP_LORA_PREAMBLE
+	int "Preamble length (symbols)"
+	default 8
+
+config APP_LORA_PUBLIC_NETWORK
+	bool "Public sync word (0x3444) instead of private (0x1424)"
+	help
+	  Must match LORA_SYNC_WORD on the border router.
+
+config APP_LORA_DUTY_PERMILLE
+	int "Own duty-cycle limit in per mille (100 = 10 %, 10 = 1 %, 0 = off)"
+	default 100
+	range 0 1000
+
+config APP_LORA_DEVICE_ID
+	int "device_id in the frame header"
+	default 1
+	range 1 65535
+
+config APP_LORA_FRAG_SIZE
+	int "DATA fragment body size (bytes, 1..233)"
+	default 200
+	range 1 233
+
+config APP_LORA_RX_QUIET_MS
+	int "Router RX quiet period (ms), mirrors ROUTER_RX_QUIET_MS"
+	default 250
+
+config APP_LORA_FEEDBACK_MARGIN_MS
+	int "Extra feedback wait (ms): router latency + its duty-cycle gate"
+	default 1500
+
+config APP_LORA_MAX_END_TRIES
+	int "END attempts without any answer before giving up"
+	default 5
+	range 1 50
+
+config APP_LORA_MAX_ROUNDS
+	int "NACK rounds before giving up"
+	default 20
+	range 1 200
+
+config APP_LORA_DEMO_PERIOD_S
+	int "Demo: seconds between messages (counted after the ACK)"
+	default 5
+	range 1 3600
+
+config APP_LORA_DEMO_START_DELAY_MS
+	int "Demo: delay at boot so the USB console can be opened (ms)"
+	default 5000
+
+config APP_LORA_DEMO_EXTRA_BYTES
+	int "Demo: filler bytes appended to 'Hello world' (multi-fragment test)"
+	default 0
+	range 0 4000
+
+config APP_LORA_DEMO_CORRUPT_EVERY
+	int "Demo: corrupt fragment 0 of every Nth message on air to test NACK (0 = off)"
+	default 0
+	range 0 1000
+
+endmenu
+
+endif # APP_LORA
+
 endmenu
 
 source "Kconfig.zephyr"

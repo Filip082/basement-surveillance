@@ -8,7 +8,7 @@
 > dotyczy starszej wersji demonstracyjnej. Aktualne polaczenia sa w
 > `README_PCF8575_RTC.md`.
 
-Zephyr v4.5.0 firmware that **wakes the camera node, receives its picture over
+Zephyr v4.4.2 firmware that **wakes the camera node, receives its picture over
 Bluetooth LE and keeps it in RAM**. Developed on the **nRF5340 DK**, to be ported to the
 **XIAO nRF52840** (+ Wio-SX1262 LoRa) which is the final hardware. Both boards build from
 this one folder.
@@ -16,6 +16,23 @@ this one folder.
 > Status: written without access to the Zephyr toolchain or the boards, so it has never
 > been compiled or run. See "Unverified assumptions" at the end and send the first build
 > error / log if something fails.
+
+## LoRa demo (current default build)
+
+`main()` currently runs **only** a LoRa demo (`CONFIG_APP_LORA_DEMO=y`): it sends `Hello world` to the Raspberry Pi
+border router ([`../border-router`](../border-router/README.md)), waits for **ACK** (CRC32 of the message matched) or
+**NACK** (then it retransmits), and repeats 5 s after each ACK. The original PIR/camera/RTC logic is still in
+`src/main.c` under `#if !IS_ENABLED(CONFIG_APP_LORA_DEMO)`; set `CONFIG_APP_LORA_DEMO=n` in `prj.conf` to get it back,
+and call `lora_link_send()` (`src/lora/lora_link.h`) from it when integrating.
+
+* Board: XIAO nRF52840 + Wio-SX1262 (`boards/xiao_ble.overlay`). The nRF5340 DK build has no radio and skips all LoRa code.
+* Radio/protocol options: `west build -t menuconfig` -> "LoRa radio and protocol". Must match the router's `.env`.
+* Console: USB CDC. The demo waits 5 s at boot so you can open the port before the first message.
+* Test the NACK path: set `CONFIG_APP_LORA_DEMO_CORRUPT_EVERY=3` (every 3rd message is sent with a corrupted fragment on air).
+  Test fragmentation: `CONFIG_APP_LORA_DEMO_EXTRA_BYTES=1000`.
+* Host test (no hardware, no Zephyr): `make -C test/host && python -m pytest ../border-router/tests`.
+
+Expected log: `send msg 0x... : 11 byte(s) in 1 fragment(s)` ... `ACK (rssi -61 dBm)` ... `#1 delivered: ACK (...)`.
 
 ## What it provides
 
@@ -288,7 +305,7 @@ Everything board specific is in `boards/`. Final steps:
 
 ## Unverified assumptions
 
-* Zephyr 4.5.0 API/Kconfig names were written from knowledge of 4.x, nothing was compiled.
+* Zephyr 4.4.2 API/Kconfig names were written from knowledge of 4.x, nothing was compiled.
   Likely trouble spots: `sysbuild.cmake` / `Kconfig.sysbuild` (copied from Zephyr's
   `peripheral_hr` sample pattern), missing west modules, a renamed Bluetooth Kconfig symbol.
   Fallback for the network core: build `$ZEPHYR_BASE/samples/bluetooth/hci_ipc` for

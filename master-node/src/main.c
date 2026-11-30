@@ -15,7 +15,18 @@
 #include "cam_wake.h"
 #include "noon_clock.h"
 
+#if IS_ENABLED(CONFIG_APP_LORA_DEMO)
+#include "lora/lora_demo.h"
+#endif
+
 LOG_MODULE_REGISTER(master_node, LOG_LEVEL_DBG);
+
+/* ------------------------------------------------------------------------
+ * ORIGINAL MAIN LOGIC (PIR / camera / battery / RTC) is disabled while the
+ * LoRa demo is on (CONFIG_APP_LORA_DEMO=y, default). Set it to n in prj.conf to
+ * get the old behaviour back; nothing below was changed.
+ * ------------------------------------------------------------------------ */
+#if !IS_ENABLED(CONFIG_APP_LORA_DEMO)
 
 /* Existing on-board LED (active-low physically on the XIAO). */
 static const struct gpio_dt_spec status_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
@@ -80,8 +91,16 @@ static int input_init(const struct gpio_dt_spec *spec, struct gpio_callback *cb,
     );
 }
 
+#endif /* !CONFIG_APP_LORA_DEMO */
+
 int main(void)
 {
+#if IS_ENABLED(CONFIG_APP_LORA_DEMO)
+    /* ---- LoRa demo: "Hello world" -> router -> ACK/NACK, logs on the USB console ---- */
+    LOG_INF("master-node up on %s (LORA DEMO build)", CONFIG_BOARD_TARGET);
+    lora_demo_run();   /* never returns unless the radio fails to initialise */
+    return 0;
+#else
     LOG_INF("master-node up on %s", CONFIG_BOARD_TARGET);
 	int counter_test = 0;
 
@@ -176,4 +195,5 @@ int main(void)
 
     }
     return 0;
+#endif /* CONFIG_APP_LORA_DEMO */
 }
