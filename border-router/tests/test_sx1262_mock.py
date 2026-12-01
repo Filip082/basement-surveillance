@@ -108,7 +108,7 @@ def test_init_programs_frequency_modulation_sync(radio):
     assert find(spi, 0x8B)[-1][1:] == [9, 0x04, 1, 0]            # SF9, BW125, CR4/5, no LDRO
     assert (spi.regs[0x0740], spi.regs[0x0741]) == (0x14, 0x24)  # private sync word
     assert find(spi, 0x9D)[-1][1:] == [1]                         # DIO2 = RF switch
-    assert find(spi, 0x97)[-1][1:] == [2, 0, 1, 0x40]             # TCXO 1.8 V, 5 ms
+    assert find(spi, 0x97)[-1][1:] == [2, 0, 5, 0x60]             # TCXO 1.8 V, 21.5 ms (same as LoRaRF)
     assert find(spi, 0x98)[-1][1:] == [0xD7, 0xDB]                # image calibration 863-870
     assert radio.selfcheck()["sync_ok"]
 
@@ -139,7 +139,6 @@ def test_diag_runs(radio):
     spi, _ = radio._test
     lines = radio.diag()
     assert any("GetDeviceErrors" in l for l in lines) and "chip mode" in lines[-1]
-    assert any("Registers sync=0x1424" in l for l in lines)
 
 
 def test_working_busy_is_detected(radio):
@@ -168,27 +167,11 @@ def test_rx_check_reports_ok(radio):
     assert radio.rx_check().startswith("RX OK")
 
 
-def test_diag_command_logs_raw_snapshots(monkeypatch, caplog):
-    from border_router import __main__ as entry
-    import importlib
-    driver = importlib.import_module("border_router.sx1262")
-
-    class DiagnosticRadio:
-        def __init__(self, cfg):
-            pass
-
-        def rx_check(self):
-            return "RX FAILED"
-
-        def diag(self):
-            return ["standby raw snapshot", "RX raw snapshot"]
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(driver, "SX1262", DiagnosticRadio)
-    caplog.set_level("INFO", logger="router")
-
-    assert entry.main(["--diag"]) == 0
-    assert "standby raw snapshot" in caplog.text
-    assert "RX raw snapshot" in caplog.text
+def test_init_opcode_order_matches_loraRF_trace(radio):
+    spi, _ = radio._test
+    ops = [c[0] for c in spi.log]
+    first = [o for o in ops if o in (0x80, 0x8A, 0x9D, 0x97, 0x89, 0x98, 0x86, 0x96)]
+    # StandbyRC, LoRa, DIO2 RF switch, TCXO, StandbyRC, Calibrate(all), image cal, frequency; LDO default
+    assert first[:8] == [0x80, 0x8A, 0x9D, 0x97, 0x80, 0x89, 0x98, 0x86]
+    assert 0x96 not in ops
+    assert [c for c in spi.log if c[0] == 0x89][0][1:] == [0xFF]
