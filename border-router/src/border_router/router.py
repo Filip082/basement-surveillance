@@ -43,8 +43,7 @@ class Router:
             shown = body.decode("utf-8", "replace")
             log.info("MESSAGE OK   %s  %d B  crc32 OK  text=%r", key, len(body), shown)
         else:
-            log.info("MESSAGE OK   %s  %d B  crc32 OK  (forwarding not implemented in demo)",
-                     key, len(body))
+            log.info("MESSAGE OK   %s  %d B  crc32 OK", key, len(body))
         if self._user_cb:
             self._user_cb(key, body)
 

@@ -1,6 +1,6 @@
 # border-router
 
-Python **3.15** service connecting a Raspberry Pi and Seeed Wio-SX1262 to an HTTP backend. It receives raw LoRa fragments, assembles and CRC32-checks complete messages, sends whole-message ACK/NACK feedback, and retries HTTP delivery independently. This is a custom point-to-point protocol, not LoRaWAN.
+Python **3.15** service connecting a Raspberry Pi 4B and Seeed Wio-SX1262 to an HTTP backend. It receives raw LoRa fragments, assembles and CRC32-checks complete messages, sends whole-message ACK/NACK feedback, and retries HTTP delivery independently. This is a custom point-to-point protocol, not LoRaWAN.
 
 This directory is the `border-router/` component of the larger [basement-surveillance project](../README.md). Run the container through the repository-root [`docker-compose.yml`](../docker-compose.yml), one directory above this README. The stack includes the backend, database and frontend; the router is enabled through the optional `hardware` profile.
 
@@ -8,7 +8,7 @@ This directory is the `border-router/` component of the larger [basement-surveil
 > HTTP forwarding and the SQLite outbox are not implemented yet (see "Next steps"). Message kind `7 DEMO` (raw text,
 > used by the nRF "Hello world" demo) is only logged, never forwarded.
 
-## Wiring (Wio-SX1262 → Raspberry Pi)
+## Wiring (Wio-SX1262 → Raspberry Pi 4B)
 
 | Wio signal | Raspberry Pi signal | Physical header pin |
 |---|---|---:|
@@ -44,13 +44,6 @@ If the `python:3.15-slim` tag is not available for your architecture yet, build 
 
 `--selfcheck` resets the radio, programs it and reads back the sync word; it exits 0 when SPI, BUSY and NRST work.
 Other Pi models: set `GPIO_CHIP` (Pi 5: `/dev/gpiochip4`) and adjust the `devices:` entry in `docker-compose.yml`.
-
-### Raspberry Pi Zero 2 W
-
-The Zero 2 W uses `/dev/gpiochip0` like other Pi models with the BCM 40-pin header layout. Its physical header pins
-and GPIO numbers are the same as the table above: SPI0 CE0 on pin 24, reset on GPIO22, BUSY on GPIO23 and RF_SW on
-GPIO24. Enable SPI with `dtparam=spi=on`, then verify `/dev/spidev0.0` and `/dev/gpiochip0` exist before starting
-the container.
 
 ### Expected log for the nRF demo
 
@@ -158,3 +151,11 @@ python -m pytest border-router/tests   # unit tests + C-sender-vs-Python-router 
 ## Next steps
 
 SQLite fragment store + HTTP outbox (`BACKEND_URL`), forwarding of ENTRY/IMAGE/TELEMETRY, frame authentication (HMAC), persistent message-id counter on the nodes.
+
+
+## Stored messages
+
+Completed `IMAGE` messages are written to `IMAGE_DIR` (default `/data/images`) as `dev<ID>_<msgid>.jpg`; `ENTRY`
+and `TELEMETRY` JSON messages are appended to `LOG_DIR/telemetry.jsonl` (default `/data/logs`). In `docker-compose.yml`
+these are the `images` and `telemetry-logs` volumes (e.g. `docker compose cp border-router:/data/images/. ./pictures`).
+HTTP forwarding to the backend is still to do.

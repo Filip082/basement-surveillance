@@ -15,6 +15,7 @@
 #include "cam_wake.h"
 #include "noon_clock.h"
 
+#include "lora/lora_uplink.h"   /* no-op stubs when the uplink is not built */
 #if IS_ENABLED(CONFIG_APP_LORA_DEMO)
 #include "lora/lora_demo.h"
 #endif
@@ -22,9 +23,10 @@
 LOG_MODULE_REGISTER(master_node, LOG_LEVEL_DBG);
 
 /* ------------------------------------------------------------------------
- * ORIGINAL MAIN LOGIC (PIR / camera / battery / RTC) is disabled while the
- * LoRa demo is on (CONFIG_APP_LORA_DEMO=y, default). Set it to n in prj.conf to
- * get the old behaviour back; nothing below was changed.
+ * MAIN LOGIC (PIR / camera / battery / RTC). It is disabled only while the LoRa
+ * demo is on (CONFIG_APP_LORA_DEMO=y, default n). With CONFIG_APP_LORA_UPLINK=y
+ * (default) the picture from get_image() and the battery report are also sent
+ * over LoRa; the rest is unchanged.
  * ------------------------------------------------------------------------ */
 #if !IS_ENABLED(CONFIG_APP_LORA_DEMO)
 
@@ -117,6 +119,9 @@ int main(void)
         return -ENODEV;
     }
 
+    /* LoRa uplink thread (does nothing unless CONFIG_APP_LORA_UPLINK=y) */
+    (void)lora_uplink_init();
+
     /* Clear any pending PCF8575 change and establish an initial PIR state. */
     int initial_pir = gpio_pin_get_dt(&pir);
     if (initial_pir < 0) {
@@ -170,12 +175,20 @@ int main(void)
                     }
                 }*/
 				if (counter_test == 0) {
-					if(take_image()){
+					if (lora_uplink_image_busy()) {
+						/* take_image() would overwrite the picture still being sent */
+						LOG_WRN("previous picture is still being sent over LoRa: trigger skipped");
+					} else if (take_image()) {
 						const struct stored_image *img = get_image();
 						if (img != NULL) {
 							// >>> picture is in RAM: img->data, img->len, img->status. <<< 
 							LOG_DBG("image ready: %u bytes, %s", img->len,
 									image_status_str(img->status));
+							int lerr = lora_uplink_submit_image(img);
+
+							if (lerr != 0 && lerr != -ENOTSUP) {
+								LOG_ERR("picture not queued for LoRa: %d", lerr);
+							}
 						}
 					}
 					counter_test = 1;
@@ -184,6 +197,11 @@ int main(void)
 
 					if (read_battery(&bat)) {
 						LOG_DBG("camera node battery: %u %% (%u mV)", bat.percent, bat.battery_mv);
+						int lerr = lora_uplink_submit_battery(&bat);
+
+						if (lerr != 0 && lerr != -ENOTSUP) {
+							LOG_ERR("battery report not queued for LoRa: %d", lerr);
+						}
 					}
 					counter_test = 0;
 				}

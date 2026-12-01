@@ -57,9 +57,11 @@ def main(argv: list[str] | None = None) -> int:
         radio.close()
         return 0 if res["sync_ok"] else 1
 
+    from .storage import Storage
+    store = Storage(os.environ.get("IMAGE_DIR", "/data/images"), os.environ.get("LOG_DIR", "/data/logs"))
     router = Router(cfg.rx_quiet_s,
                     DutyCycle(cfg.duty_percent) if cfg.duty_percent < 100 else None,
-                    cfg.limits)
+                    cfg.limits, on_message=store.handle)
     stop = False
 
     def _stop(*_: object) -> None:
