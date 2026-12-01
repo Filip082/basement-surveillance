@@ -160,3 +160,5 @@ playground/
 !.vscode/extensions.json
 .idea/
 .DS_Store
+
+__pycache__

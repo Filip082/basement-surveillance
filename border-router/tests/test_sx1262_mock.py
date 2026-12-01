@@ -139,6 +139,7 @@ def test_diag_runs(radio):
     spi, _ = radio._test
     lines = radio.diag()
     assert any("GetDeviceErrors" in l for l in lines) and "chip mode" in lines[-1]
+    assert any("Registers sync=0x1424" in l for l in lines)
 
 
 def test_working_busy_is_detected(radio):
@@ -169,7 +170,8 @@ def test_rx_check_reports_ok(radio):
 
 def test_diag_command_logs_raw_snapshots(monkeypatch, caplog):
     from border_router import __main__ as entry
-    import border_router.sx1262 as driver
+    import importlib
+    driver = importlib.import_module("border_router.sx1262")
 
     class DiagnosticRadio:
         def __init__(self, cfg):
