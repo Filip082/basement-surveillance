@@ -228,7 +228,17 @@ class SX1262:
             return (f"{tag:<10} GetStatus={self._raw(GET_STATUS, 1)} GetIrq={self._raw(GET_IRQ, 3)} "
                     f"GetDeviceErrors={self._raw(GET_DEV_ERRORS, 3)} "
                     f"BUSY={getattr(v := self._gpio.get_value(self._cfg.pin_busy), 'name', v)}")
-        out = [f"BUSY wire works (went high after reset): {self.busy_works}", snap("standby")]
+        def regs() -> str:
+            sync = int.from_bytes(self._read_reg(REG_SYNC_WORD, 2), "big")
+            tx_clamp = self._read_reg(REG_TX_CLAMP, 1)[0]
+            bw_fix = self._read_reg(REG_BW500_FIX, 1)[0]
+            rx_gain = self._read_reg(REG_RX_GAIN, 1)[0]
+            return (f"Registers sync=0x{sync:04x} tx_clamp=0x{tx_clamp:02x} "
+                    f"bw_fix=0x{bw_fix:02x} rx_gain=0x{rx_gain:02x}")
+
+        out = [f"BUSY wire works (went high after reset): {self.busy_works}",
+               snap("standby"),
+               regs()]
         self._enter_rx()
         time.sleep(0.1)
         out += [snap(f"RX #{i}") for i in range(3)]
