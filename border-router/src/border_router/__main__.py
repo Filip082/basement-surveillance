@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--selfcheck", action="store_true",
                     help="initialise the radio, print status/sync word and exit (wiring test)")
     ap.add_argument("--diag", action="store_true",
-                    help="test TCXO settings and log raw chip status, IRQ and device-error responses, then exit")
+                    help="dump raw chip status in standby and RX for DC-DC/LDO and two SPI speeds, then exit")
     args = ap.parse_args(argv)
 
     cfg = Config.from_env()
@@ -31,26 +31,15 @@ def main(argv: list[str] | None = None) -> int:
     from .sx1262 import RadioError
     if args.diag:
         import dataclasses
-        variants = [
-            ("1.8", 2, 5),
-            ("1.7", 1, 20),
-            ("2.2", 3, 20),
-            ("2.4", 4, 20),
-            ("2.7", 5, 20),
-            ("3.0", 6, 20),
-            ("3.3", 7, 20),
-            ("none (crystal)", None, 0),
-        ]
-        for name, code, delay in variants:
-            c = dataclasses.replace(cfg, tcxo_code=code, tcxo_delay_ms=delay, regulator="dcdc")
+        variants = [("1.8", 2, 21.5, "ldo"), ("1.8", 2, 21.5, "dcdc"), ("1.8", 2, 5, "ldo")]
+        for name, code, delay, reg in variants:
+            c = dataclasses.replace(cfg, tcxo_code=code, tcxo_delay_ms=delay, regulator=reg)
             try:
                 r = SX1262(c)
-                log.info("TCXO %-15s delay %3d ms -> %s", name, delay, r.rx_check())
-                for line in r.diag():
-                    log.info("TCXO %-15s %s", name, line)
+                log.info("TCXO %s delay %4.1f ms %s -> %s", name, delay, reg, r.rx_check())
                 r.close()
             except Exception as exc:  # noqa: BLE001 - diagnostic tool
-                log.error("TCXO %s delay %d ms -> failed: %s", name, delay, exc)
+                log.error("TCXO %s delay %.1f ms %s -> failed: %s", name, delay, reg, exc)
         log.info("Current config: LORA_TCXO_VOLTAGE=%s LORA_TCXO_DELAY_MS=%s",
                  os.environ.get("LORA_TCXO_VOLTAGE", "1.8"), cfg.tcxo_delay_ms)
         return 0

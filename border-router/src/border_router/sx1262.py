@@ -118,48 +118,44 @@ class SX1262:
 
     def _init_radio(self) -> None:
         c, phy = self._cfg, self._phy
-        # Order mirrors RadioLib's begin(), which is known to start this module's TCXO:
-        # TCXO first, calibrate, and only THEN the DC-DC regulator.
+        # Order and values copied from a byte trace of the LoRaRF library, which receives on this
+        # exact Pi + module: StandbyRC, LoRa, errata, DIO2 as RF switch, TCXO, StandbyRC, Calibrate,
+        # image calibration, frequency. The default LDO regulator is kept (DC-DC is opt-in).
         self.reset()
-        self._spi.xfer2([0x00])                                       # NOP: wake-up after reset
-        self._wait_busy(2.0)
         self._cmd(SET_STANDBY, b"\x00")                               # STDBY_RC
-        self._cmd(GET_DEV_ERRORS, b"\x00", 2)
+        self._cmd(GET_STATUS, b"", 1)
+        self._cmd(SET_PKT_TYPE, b"\x01")                              # LoRa
+        self._write_reg(REG_TX_CLAMP, bytes([self._read_reg(REG_TX_CLAMP)[0] | 0x1E]))  # errata 15.2
+        self._cmd(SET_DIO2_RFSW, b"\x01")
         if c.tcxo_code is not None:
             ticks = int(c.tcxo_delay_ms * 64)                         # unit = 15.625 us
             self._cmd(SET_DIO3_TCXO, bytes([c.tcxo_code, (ticks >> 16) & 0xFF, (ticks >> 8) & 0xFF, ticks & 0xFF]))
-        self._cmd(SET_BUF_BASE, b"\x00\x00")
-        self._cmd(SET_PKT_TYPE, b"\x01")                              # LoRa
-        self._cmd(0x93, b"\x20")                                      # fallback mode = STDBY_RC
-        self._cmd(0x88, bytes([0x03, 0x16, 0x0A, 0x00, 0x00, 0x00, 0x00]))  # SetCadParams
-        self._cmd(CLR_IRQ, b"\x43\xFF")
-        self._cmd(SET_DIO_IRQ, b"\x00" * 8)
-        self._cmd(CALIBRATE, b"\x7F")
-        time.sleep(0.005)
+        self._cmd(SET_STANDBY, b"\x00")
+        self._cmd(CALIBRATE, b"\xFF")
+        time.sleep(0.03)
         self._wait_busy(2.0)
         err = self.device_errors()
         if err & 0x20:
             log.warning("clock did not start during calibration (device errors 0x%04x)", err)
         self._cmd(CLR_DEV_ERRORS, b"\x00\x00")
-        self._cmd(SET_REGULATOR, b"\x01" if c.regulator == "dcdc" else b"\x00")
-        self._probe()
-        err = self.device_errors()
-        if err:
-            log.warning("radio device errors after init: 0x%04x", err)
-        self._cmd(SET_DIO2_RFSW, b"\x01")
-        self._cmd(SET_PKT_TYPE, b"\x01")                              # LoRa
+        if c.regulator == "dcdc":
+            self._cmd(SET_REGULATOR, b"\x01")
         self._set_frequency(c.frequency_hz)
         self._cmd(SET_PA_CFG, bytes([0x04, 0x07, 0x00, 0x01]))        # +22 dBm capable PA
         self._cmd(SET_TX_PARAMS, bytes([c.tx_power_dbm & 0xFF, 0x04]))  # 200 us ramp
-        self._write_reg(REG_TX_CLAMP, bytes([self._read_reg(REG_TX_CLAMP)[0] | 0x1E]))  # errata 15.2
+        self._cmd(SET_BUF_BASE, b"\x00\x00")
         ldro = 1 if phy.low_data_rate_optimize else 0
         self._cmd(SET_MOD_PARAMS, bytes([phy.sf, BW_CODE[phy.bw_khz], phy.cr, ldro]))
         bw = self._read_reg(REG_BW500_FIX)[0]
         self._write_reg(REG_BW500_FIX, bytes([(bw & 0xFB) if phy.bw_khz == 500 else (bw | 0x04)]))
-        self._write_reg(REG_SYNC_WORD, bytes([c.sync_word >> 8, c.sync_word & 0xFF]))
         self._write_reg(REG_RX_GAIN, b"\x96")                         # RX boosted gain
-        self._expect_reg(REG_SYNC_WORD, c.sync_word, "sync word")
+        self._write_reg(0x029F, b"\x01\x08\xAC")                      # keep RX gain in retention (LoRaRF)
         self._set_packet_params(255)
+        iq = self._read_reg(0x0736)[0]
+        self._write_reg(0x0736, bytes([iq | 0x04]))                   # IQ polarity fix, standard IQ
+        self._probe()
+        self._write_reg(REG_SYNC_WORD, bytes([c.sync_word >> 8, c.sync_word & 0xFF]))
+        self._expect_reg(REG_SYNC_WORD, c.sync_word, "sync word")
         mask = IRQ_TX_DONE | IRQ_RX_DONE | IRQ_HDR_ERR | IRQ_CRC_ERR | IRQ_TIMEOUT
         self._cmd(SET_DIO_IRQ, bytes([mask >> 8, mask & 0xFF]) + b"\x00" * 6)
         log.info("SX1262 ready: %.3f MHz SF%d BW%d CR4/%d %d dBm sync 0x%04x",
@@ -228,17 +224,7 @@ class SX1262:
             return (f"{tag:<10} GetStatus={self._raw(GET_STATUS, 1)} GetIrq={self._raw(GET_IRQ, 3)} "
                     f"GetDeviceErrors={self._raw(GET_DEV_ERRORS, 3)} "
                     f"BUSY={getattr(v := self._gpio.get_value(self._cfg.pin_busy), 'name', v)}")
-        def regs() -> str:
-            sync = int.from_bytes(self._read_reg(REG_SYNC_WORD, 2), "big")
-            tx_clamp = self._read_reg(REG_TX_CLAMP, 1)[0]
-            bw_fix = self._read_reg(REG_BW500_FIX, 1)[0]
-            rx_gain = self._read_reg(REG_RX_GAIN, 1)[0]
-            return (f"Registers sync=0x{sync:04x} tx_clamp=0x{tx_clamp:02x} "
-                    f"bw_fix=0x{bw_fix:02x} rx_gain=0x{rx_gain:02x}")
-
-        out = [f"BUSY wire works (went high after reset): {self.busy_works}",
-               snap("standby"),
-               regs()]
+        out = [f"BUSY wire works (went high after reset): {self.busy_works}", snap("standby")]
         self._enter_rx()
         time.sleep(0.1)
         out += [snap(f"RX #{i}") for i in range(3)]
