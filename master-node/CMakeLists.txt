@@ -26,3 +26,4 @@ target_sources_ifdef(CONFIG_APP_LORA app PRIVATE
     src/lora/lora_radio.c
 )
 target_sources_ifdef(CONFIG_APP_LORA_DEMO app PRIVATE src/lora/lora_demo.c)
+target_sources_ifdef(CONFIG_APP_LORA_UPLINK app PRIVATE src/lora/lora_uplink.c)

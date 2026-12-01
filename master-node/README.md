@@ -315,3 +315,24 @@ Everything board specific is in `boards/`. Final steps:
   `bt_disable` fails it is logged and Bluetooth just stays on.
 * Pin P1.04 on the DK is free (verify), XIAO D0/D6 are placeholders.
 * Throughput depends on MTU/data-length on both sides; first runs will show the real B/s in the log.
+
+
+## LoRa uplink: pictures and battery (default build)
+
+`CONFIG_APP_LORA_DEMO` is now `n`; with `CONFIG_APP_LORA_UPLINK=y` (default) `main.c` keeps all its
+logic and additionally hands results to `src/lora/lora_uplink.c`:
+
+| Event in `main.c` | LoRa message |
+|---|---|
+| `take_image()` ok -> `get_image()` | `IMAGE` (raw JPEG), then `ENTRY` JSON `{"image_message_id","status","human_count","face_count","width","height","image_bytes"}` |
+| `read_battery()` ok | `TELEMETRY` JSON `{"type":"battery","battery_percent","battery_mv","adc_mv"}` |
+
+Sending runs in its own thread (`lora_uplink`), so PIR/BLE are not blocked. The picture is not copied:
+while it is on air (`lora_uplink_image_busy()`), further picture triggers are skipped with a warning;
+battery reports are queued (`APP_LORA_UPLINK_QUEUE`). A failed message is retried
+`APP_LORA_UPLINK_RETRIES` times with the same message id. The demo is still available with
+`CONFIG_APP_LORA_DEMO=y`.
+
+**Transfer time** (200 B fragments, 10 % duty cycle, 60 KB picture): SF9/125 kHz about 55 min,
+SF7/125 about 17 min, SF7/250 about 9 min. Change `APP_LORA_SF` / `APP_LORA_BW_KHZ` here AND
+`LORA_SF` / `LORA_BW_KHZ` in the router `.env`.

@@ -58,7 +58,7 @@ services:
     ports:
       - "${FRONTEND_PORT}:${FRONTEND_PORT}"
 
-  # LoRa receiver on a Raspberry Pi + Wio-SX1262. Optional: only started with
+  # LoRa receiver on a Raspberry Pi 4B + Wio-SX1262. Optional: only started with
   #   docker compose --profile hardware up -d border-router
   # Needs SPI enabled on the Pi (dtparam=spi=on in /boot/firmware/config.txt).
   border-router:
@@ -69,11 +69,15 @@ services:
       - .env
     devices:
       - /dev/spidev0.0:/dev/spidev0.0
-      - ${GPIO_CHIP:-/dev/gpiochip0}:${GPIO_CHIP:-/dev/gpiochip0}
+      - /dev/gpiochip0:/dev/gpiochip0
+    volumes:
+      # received pictures (*.jpg) and battery/entry records (telemetry.jsonl); same volumes as the backend
+      - images:/data/images
+      - telemetry-logs:/data/logs
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
-    # Demo: only logs what it receives. Add `depends_on: [backend]` once HTTP forwarding exists.
+    # Stores what it receives in the volumes above. Add `depends_on: [backend]` once HTTP forwarding exists.
 
 volumes:
   db-data:

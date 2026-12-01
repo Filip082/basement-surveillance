@@ -99,10 +99,20 @@ config APP_LORA
 config APP_LORA_DEMO
 	bool "LoRa demo: send 'Hello world' every few seconds; main logic disabled"
 	depends on APP_LORA
-	default y
+	default n
 	help
 	  main() runs only the demo. The camera/PIR/RTC logic is kept in main.c under
 	  #if !CONFIG_APP_LORA_DEMO. Set to n to get the normal firmware back.
+
+config APP_LORA_UPLINK
+	bool "Send pictures and battery reports over LoRa"
+	depends on APP_LORA && !APP_LORA_DEMO
+	default y
+	help
+	  After take_image() the picture goes to the border router as an IMAGE message
+	  (raw JPEG) followed by a small ENTRY message (detection result, JSON); every
+	  successful read_battery() is sent as a TELEMETRY message (JSON). The work runs in
+	  its own thread because a picture needs minutes on air.
 
 if APP_LORA
 
@@ -118,12 +128,12 @@ config APP_LORA_FREQ_HZ
 
 config APP_LORA_SF
 	int "Spreading factor"
-	default 9
+	default 7
 	range 7 12
 
 config APP_LORA_BW_KHZ
 	int "Bandwidth (kHz): 125, 250 or 500"
-	default 125
+	default 250
 
 config APP_LORA_TX_POWER_DBM
 	int "TX power (dBm)"
@@ -171,6 +181,26 @@ config APP_LORA_MAX_ROUNDS
 	int "NACK rounds before giving up"
 	default 20
 	range 1 200
+
+config APP_LORA_UPLINK_STACK
+	int "Uplink thread stack (bytes)"
+	default 4096
+	range 2048 16384
+
+config APP_LORA_UPLINK_QUEUE
+	int "Uplink queue length (pending battery reports + one picture)"
+	default 4
+	range 2 32
+
+config APP_LORA_UPLINK_RETRIES
+	int "Extra attempts for a message that failed (same message id)"
+	default 2
+	range 0 10
+
+config APP_LORA_UPLINK_RETRY_DELAY_S
+	int "Pause before such a retry (s)"
+	default 30
+	range 1 3600
 
 config APP_LORA_DEMO_PERIOD_S
 	int "Demo: seconds between messages (counted after the ACK)"
