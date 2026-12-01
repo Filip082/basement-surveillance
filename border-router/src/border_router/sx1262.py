@@ -136,7 +136,9 @@ class SX1262:
         self._wait_busy(2.0)
         err = self.device_errors()
         if err & 0x20:
-            log.warning("clock did not start during calibration (device errors 0x%04x)", err)
+            # Seen on this module even though the clock then runs fine (LoRaRF does the same):
+            # the flag is cleared here and the real check is the RX-mode test below.
+            log.debug("XOSC flag set during calibration (device errors 0x%04x), cleared", err)
         self._cmd(CLR_DEV_ERRORS, b"\x00\x00")
         if c.regulator == "dcdc":
             self._cmd(SET_REGULATOR, b"\x01")
