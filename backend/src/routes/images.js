@@ -9,8 +9,19 @@ const { photoAlert } = require('../notifier/alerts');
 
 const router = express.Router();
 
+
 router.post('/', async (req, res) => {
-    const eventTimestamp = new Date();
+    const { entrance_id: entranceId } = req.body;
+
+    if (
+        typeof entranceId !== 'string' ||
+        entranceId.trim().length === 0
+    ) {
+        return res.status(400).json({
+            status: 'error',
+            message: 'entrance_id is required',
+        });
+    }
 
     try {
         const imageUrl = process.env.ROUTER_IMAGE_URL;
@@ -19,12 +30,17 @@ router.post('/', async (req, res) => {
 
         await enforceStorageLimit(result.size, result.filePath);
 
-        const image = await saveImageMetadata(
+        const savedImage = await saveImageMetadata(
             result.filePath,
-            eventTimestamp
+            entranceId.trim()
         );
 
-        sendAlertInBackground(photoAlert(eventTimestamp, result.filePath));
+        const image = await getImageById(savedImage.id);
+        const eventTimestamp = new Date(image.event_timestamp);
+
+        sendAlertInBackground(
+            photoAlert(eventTimestamp, result.filePath)
+        );
 
         res.status(200).json({
             status: 'success',
@@ -36,12 +52,20 @@ router.post('/', async (req, res) => {
     } catch (error) {
         console.error('Image processing failed:', error);
 
+        if (error.code === '23503') {
+            return res.status(404).json({
+                status: 'error',
+                message: 'Entrance not found',
+            });
+        }
+
         res.status(500).json({
             status: 'error',
             message: error.message,
         });
     }
 });
+
 
 router.get('/', async (req, res) => {
     try {

@@ -1,13 +1,14 @@
+
 const pool = require('../config/database');
 
-async function saveImageMetadata(filePath, eventTimestamp) {
+async function saveImageMetadata(filePath, entranceId) {
     const query = `
-        INSERT INTO images (file_path, event_timestamp)
+        INSERT INTO images (file_path, entrance_id)
         VALUES ($1, $2)
-        RETURNING id, file_path, event_timestamp, created_at
+        RETURNING id, file_path, entrance_id, created_at
     `;
 
-    const values = [filePath, eventTimestamp];
+    const values = [filePath, entranceId];
 
     const result = await pool.query(query, values);
 
@@ -16,8 +17,14 @@ async function saveImageMetadata(filePath, eventTimestamp) {
 
 async function getAllImages(from = null, to = null) {
     let query = `
-        SELECT id, file_path, event_timestamp, created_at
+        SELECT
+            images.id,
+            images.file_path,
+            images.entrance_id,
+            entrances.timestamp AS event_timestamp,
+            images.created_at
         FROM images
+        JOIN entrances ON images.entrance_id = entrances.entrance_id
     `;
 
     const conditions = [];
@@ -25,19 +32,19 @@ async function getAllImages(from = null, to = null) {
 
     if (from) {
         values.push(from);
-        conditions.push(`event_timestamp >= $${values.length}::timestamptz`);
+        conditions.push(`entrances.timestamp >= $${values.length}::timestamptz`);
     }
 
     if (to) {
         values.push(to);
-        conditions.push(`event_timestamp <= $${values.length}::timestamptz`);
+        conditions.push(`entrances.timestamp <= $${values.length}::timestamptz`);
     }
 
     if (conditions.length > 0) {
         query += ` WHERE ${conditions.join(' AND ')}`;
     }
 
-    query += ` ORDER BY event_timestamp DESC`;
+    query += ` ORDER BY entrances.timestamp DESC`;
 
     const result = await pool.query(query, values);
 
@@ -46,9 +53,15 @@ async function getAllImages(from = null, to = null) {
 
 async function getImageById(id) {
     const query = `
-        SELECT id, file_path, event_timestamp, created_at
+        SELECT
+            images.id,
+            images.file_path,
+            images.entrance_id,
+            entrances.timestamp AS event_timestamp,
+            images.created_at
         FROM images
-        WHERE id = $1
+        JOIN entrances ON images.entrance_id = entrances.entrance_id
+        WHERE images.id = $1
     `;
 
     const result = await pool.query(query, [id]);
@@ -70,9 +83,15 @@ async function deleteImageById(id) {
 
 async function getOldestImage() {
     const query = `
-        SELECT id, file_path, event_timestamp, created_at
+        SELECT
+            images.id,
+            images.file_path,
+            images.entrance_id,
+            entrances.timestamp AS event_timestamp,
+            images.created_at
         FROM images
-        ORDER BY event_timestamp ASC, created_at ASC, id ASC
+        JOIN entrances ON images.entrance_id = entrances.entrance_id
+        ORDER BY entrances.timestamp ASC, images.created_at ASC, images.id ASC
         LIMIT 1
     `;
 
