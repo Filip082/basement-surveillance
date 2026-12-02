@@ -83,4 +83,36 @@ async function downloadImage(imageUrl) {
     }
 }
 
-module.exports = { downloadImage };
+async function saveUploadedImage(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+        throw new Error('Image is required');
+    }
+
+    if (buffer.length > MAX_IMAGE_BYTES) {
+        throw new Error('Image exceeds maximum allowed size');
+    }
+
+    // JPEG signature
+    if (
+        buffer[0] !== 0xFF ||
+        buffer[1] !== 0xD8 ||
+        buffer[2] !== 0xFF
+    ) {
+        throw new Error('Only JPEG images are allowed');
+    }
+
+    await fs.promises.mkdir(IMAGE_DIR, { recursive: true });
+
+    const filename = `${Date.now()}-${crypto.randomUUID()}.jpg`;
+    const filePath = path.join(IMAGE_DIR, filename);
+
+    await fs.promises.writeFile(filePath, buffer, { flag: 'wx' });
+
+    return {
+        filePath,
+        filename,
+        size: buffer.length,
+    };
+}
+
+module.exports = { downloadImage, saveUploadedImage  };

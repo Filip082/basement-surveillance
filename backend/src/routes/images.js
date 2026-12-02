@@ -1,7 +1,9 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { downloadImage } = require('../services/imageService');
+const {
+    saveUploadedImage
+} = require('../services/imageService');
 const { getImageById, saveImageMetadata, getAllImages } = require('../services/imageRepository');
 const { enforceStorageLimit } = require('../services/storageService');
 const { sendAlertInBackground } = require('../notifier');
@@ -10,61 +12,75 @@ const { photoAlert } = require('../notifier/alerts');
 const router = express.Router();
 
 
-router.post('/', async (req, res) => {
-    const { entrance_id: entranceId } = req.body;
+router.post(
+    '/:entranceId',
+    express.raw({
+        type: 'image/jpeg',
+        limit: Number(process.env.IMAGE_MAX_BYTES || 10485760),
+    }),
+    async (req, res) => {
+        const { entranceId } = req.params;
+        let result;
 
-    if (
-        typeof entranceId !== 'string' ||
-        entranceId.trim().length === 0
-    ) {
-        return res.status(400).json({
-            status: 'error',
-            message: 'entrance_id is required',
-        });
-    }
-
-    try {
-        const imageUrl = process.env.ROUTER_IMAGE_URL;
-
-        const result = await downloadImage(imageUrl);
-
-        await enforceStorageLimit(result.size, result.filePath);
-
-        const savedImage = await saveImageMetadata(
-            result.filePath,
-            entranceId.trim()
-        );
-
-        const image = await getImageById(savedImage.id);
-        const eventTimestamp = new Date(image.event_timestamp);
-
-        sendAlertInBackground(
-            photoAlert(eventTimestamp, result.filePath)
-        );
-
-        res.status(200).json({
-            status: 'success',
-            image,
-            filename: result.filename,
-            size: result.size,
-        });
-
-    } catch (error) {
-        console.error('Image processing failed:', error);
-
-        if (error.code === '23503') {
-            return res.status(404).json({
+        if (!/^[\w-]+$/.test(entranceId)) {
+            return res.status(400).json({
                 status: 'error',
-                message: 'Entrance not found',
+                message: 'Invalid entrance_id',
             });
         }
 
-        res.status(500).json({
-            status: 'error',
-            message: error.message,
-        });
+        if (!req.body || !req.body.length) {
+            return res.status(400).json({
+                status: 'error',
+                message: 'Send a JPEG with Content-Type: image/jpeg',
+            });
+        }
+
+        try {
+            result = await saveUploadedImage(req.body);
+
+            await enforceStorageLimit(result.size, result.filePath);
+
+            const savedImage = await saveImageMetadata(
+                result.filePath,
+                entranceId
+            );
+
+            const image = await getImageById(savedImage.id);
+            const eventTimestamp = new Date(image.event_timestamp);
+
+            sendAlertInBackground(
+                photoAlert(eventTimestamp, result.filePath)
+            );
+
+            res.status(201).json({
+                status: 'success',
+                image,
+                filename: result.filename,
+                size: result.size,
+            });
+
+        } catch (error) {
+            console.error('Image processing failed:', error);
+
+            if (result?.filePath) {
+                await fs.promises.unlink(result.filePath).catch(() => {});
+            }
+
+            if (error.code === '23503') {
+                return res.status(404).json({
+                    status: 'error',
+                    message: 'Entrance not found',
+                });
+            }
+
+            res.status(500).json({
+                status: 'error',
+                message: error.message,
+            });
+        }
     }
-});
+);
 
 
 router.get('/', async (req, res) => {
