@@ -65,44 +65,35 @@ static const struct gpio_dt_spec battery_enable =
 static const struct adc_dt_spec battery_adc =
     ADC_DT_SPEC_GET_BY_NAME(BATTERY_NODE, battery);
 
-
+//--------------------------------------
 int16_t sample;
-	struct adc_sequence seq = {
+struct adc_sequence seq = {
 		.buffer = &sample,
 		.buffer_size = sizeof(sample)
-	};
+};
+//-------------chyba troch glupie zagranie ale trudno
+
 
 int config_local_battery(){
 	if(!gpio_is_ready_dt(&battery_enable) || !adc_is_ready_dt(&battery_adc)) return -ENODEV;
 	if(gpio_pin_configure_dt(&battery_enable, GPIO_OUTPUT_ACTIVE) < 0) return -1;
 
+
 	if(adc_channel_setup_dt(&battery_adc) < 0) return -1;
-	if(adc_sequence_init_dt(&battery_adc, &seq) < 0) return -1;
+    if(adc_sequence_init_dt(&battery_adc, &seq) < 0) return -1;
 
 	return 0;
 }
+
 int read_local_battery(struct battery_info *out){
 	if(out == NULL) return -EINVAL;
-
-	//if(!gpio_is_ready_dt(&battery_enable) || !adc_is_ready_dt(&battery_adc)) return -ENODEV;
-
-	//if(gpio_pin_configure_dt(&battery_enable, GPIO_OUTPUT_ACTIVE) < 0) return -1;
-
 	k_msleep(2);
 
-	//if(adc_channel_setup_dt(&battery_adc) < 0) return -1;
-
-	//int16_t sample;
-	//struct adc_sequence seq = {
-	//	.buffer = &sample,
-	//	.buffer_size = sizof(sample)
-	//};
-
-	//if(adc_sequence_init_dt(&battery_adc, &seq) < 0) return -1;
+    if(adc_read_dt(&battery_adc, &seq) < 0) return -1;
 
 	int32_t mv = sample;
 	if(adc_raw_to_millivolts_dt(&battery_adc, &mv) < 0) return -1;
-
+    gpio_pin_configure_dt(&battery_enable, GPIO_DISCONNECTED);
 	if(mv <0) mv = 0;
 
 	uint32_t battery = ((uint32_t)mv * 1510U + 25U) / 510U;
@@ -115,6 +106,7 @@ int read_local_battery(struct battery_info *out){
 	} else {
 		perc = (uint8_t)((battery - 3300)/900*100);
 	}
+
 
 	out->percent = perc;
 	out->adc_mv = (uint16_t)battery;
@@ -279,7 +271,6 @@ int main(void)
 					}
                     if (read_local_battery(&loc)) {
 						LOG_DBG("nrf node battery: %u %%(%u mV)", loc.percent, loc.battery_mv);
-						}
 					}
 					counter_test = 0;
 				}
