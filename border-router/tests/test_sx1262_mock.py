@@ -105,7 +105,7 @@ def find(spi, op):
 def test_init_programs_frequency_modulation_sync(radio):
     spi, _ = radio._test
     assert find(spi, 0x86)[-1][1:] == list(((869_525_000 << 25) // 32_000_000).to_bytes(4, "big"))
-    assert find(spi, 0x8B)[-1][1:] == [9, 0x04, 1, 0]            # SF9, BW125, CR4/5, no LDRO
+    assert find(spi, 0x8B)[-1][1:] == [7, 0x05, 1, 0]            # SF7, BW250 (project default), CR4/5, no LDRO
     assert (spi.regs[0x0740], spi.regs[0x0741]) == (0x14, 0x24)  # private sync word
     assert find(spi, 0x9D)[-1][1:] == [1]                         # DIO2 = RF switch
     assert find(spi, 0x97)[-1][1:] == [2, 0, 5, 0x60]             # TCXO 1.8 V, 21.5 ms (same as LoRaRF)

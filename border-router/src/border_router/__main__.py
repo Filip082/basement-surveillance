@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["sync_ok"] else 1
 
     from .storage import Storage
-    store = Storage(os.environ.get("IMAGE_DIR", "/data/images"), os.environ.get("LOG_DIR", "/data/logs"))
+    store = Storage(os.environ.get("IMAGE_DIR", "/data/images"), os.environ.get("LOG_DIR", "/data/logs"),
+                    cfg.event_link_timeout_s, cfg.battery_low_percent)
     router = Router(cfg.rx_quiet_s,
                     DutyCycle(cfg.duty_percent) if cfg.duty_percent < 100 else None,
                     cfg.limits, on_message=store.handle)
@@ -80,6 +81,7 @@ def main(argv: list[str] | None = None) -> int:
             frame = radio.receive(wait)
             if frame:
                 router.on_receive(frame.data, time.monotonic(), frame.rssi, frame.snr)
+            store.poll()
             out = router.next_tx(time.monotonic())
             if out:
                 t0 = time.monotonic()

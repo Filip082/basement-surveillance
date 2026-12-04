@@ -12,6 +12,8 @@
 #include <zephyr/dt-bindings/gpio/gpio.h>
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
 
 / {
 	aliases {
@@ -41,7 +43,7 @@
  * D6=P1.11 (SDA), D7=P1.12 (SCL) - dedicated to PCF8575 I2C.
  * D0=P0.02 - PCF8575 /INT (active LOW, open drain, external 4.7k pull-up).
  * PIR output -> PCF8575 P04, HIGH means motion.
- * PCF8575 P06 - camera-node wake (active LOW, 30 ms picture / 80 ms noon).
+ * PCF8575 P06 - camera-node wake (active LOW, 30 ms = picture, 300 ms = battery).
  *
  * IMPORTANT: PCF8575 /INT is not a copied PIR HIGH level; it asserts LOW
  * when an input changes. Zephyr's PCF857x driver configures D0 as an IRQ,
@@ -93,9 +95,33 @@
     };
 };
 
+/*
+ * Own battery (LiPo on the XIAO BAT pads): BAT+ -> 1 MOhm -> P0.31 (AIN7) -> 510 kOhm -> GND.
+ * The divider is connected to the battery only while P0.14 is driven LOW (READ_BAT), so it
+ * does not drain the cell in standby. Gain 1/6 with the 0.6 V reference = 0..3.6 V input;
+ * a full cell (4.2 V) is only about 1.42 V at the pin. The source is high impedance
+ * (~340 kOhm), hence the long 40 us acquisition time.
+ */
+&adc {
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel@7 {
+		reg = <7>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+		zephyr,input-positive = <NRF_SAADC_AIN7>;
+		zephyr,resolution = <12>;
+	};
+};
+
 / {
 	zephyr,user {
 		pir-gpios = <&pcf8575 4 GPIO_ACTIVE_HIGH>;
 		cam-wake-gpios = <&pcf8575 6 GPIO_ACTIVE_LOW>;
+		io-channels = <&adc 7>;
+		vbat-enable-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
 	};
 };

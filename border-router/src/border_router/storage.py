@@ -5,6 +5,10 @@
   TELEMETRY  -> <log_dir>/telemetry.jsonl
   DEMO       -> nothing (the router already logs it)
 
+On top of that ENTRY and IMAGE of one visit share a message_id; EventLinker (events.py)
+joins them into one record in <log_dir>/events.jsonl. Battery reports are checked:
+a low level or a reading problem is logged as a WARNING.
+
 In docker-compose the two directories are the `images` and `telemetry-logs` volumes that
 the backend mounts too.
 """
@@ -13,20 +17,31 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import protocol as P
 from .assembler import Key
+from .events import EventLinker
 
 log = logging.getLogger("storage")
 
 
 class Storage:
-    def __init__(self, image_dir: str | os.PathLike, log_dir: str | os.PathLike) -> None:
+    def __init__(self, image_dir: str | os.PathLike, log_dir: str | os.PathLike,
+                 link_timeout_s: float = 3600.0, battery_low_percent: int = 20,
+                 clock=time.monotonic) -> None:
         self.image_dir, self.log_dir = Path(image_dir), Path(log_dir)
         for d in (self.image_dir, self.log_dir):
             d.mkdir(parents=True, exist_ok=True)
+        self.linker = EventLinker(self.log_dir, link_timeout_s)
+        self.battery_low_percent = battery_low_percent
+        self._clock = clock
+
+    def poll(self) -> None:
+        """Call regularly from the main loop: closes ENTRYs whose IMAGE never came."""
+        self.linker.poll(self._clock())
 
     @staticmethod
     def image_name(key: Key) -> str:
@@ -50,6 +65,7 @@ class Storage:
         tmp.write_bytes(body)
         os.replace(tmp, path)
         log.info("IMAGE saved  %s  %d B -> %s", key, len(body), path)
+        self.linker.on_image(key.device_id, key.message_id, path.name, self._clock())
 
     def _save_json(self, key: Key, body: bytes) -> None:
         try:
@@ -67,3 +83,22 @@ class Storage:
         with open(self.log_dir / "telemetry.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, separators=(",", ":")) + "\n")
         log.info("%s stored  %s  %s", key.kind.name, key, json.dumps(payload, separators=(",", ":")))
+        if key.kind is P.Kind.ENTRY and isinstance(payload, dict):
+            self.linker.on_entry(key.device_id, key.message_id, payload, self._clock())
+        elif key.kind is P.Kind.TELEMETRY and isinstance(payload, dict):
+            self._check_battery(key, payload)
+
+    def _check_battery(self, key: Key, payload: dict) -> None:
+        """Battery report = {"type":"battery"|"battery_error","master":{..},"camera":{..}}."""
+        if payload.get("type") not in ("battery", "battery_error"):
+            return
+        for node in ("master", "camera"):
+            info = payload.get(node)
+            if not isinstance(info, dict):
+                continue
+            if "error" in info:
+                log.warning("BATTERY dev=%d %s: reading problem (%s)", key.device_id, node, info["error"])
+            elif isinstance(info.get("percent"), int):
+                lvl = logging.WARNING if info["percent"] <= self.battery_low_percent else logging.INFO
+                log.log(lvl, "BATTERY dev=%d %s: %d %% (%s mV)%s", key.device_id, node, info["percent"],
+                        info.get("battery_mv"), "  LOW" if lvl == logging.WARNING else "")

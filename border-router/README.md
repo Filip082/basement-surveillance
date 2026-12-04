@@ -64,8 +64,8 @@ LoRa values **must equal** the firmware's `CONFIG_APP_LORA_*` (`master-node/Kcon
 | Variable | Default | Firmware option |
 |---|---|---|
 | `LORA_FREQUENCY_HZ` | `869525000` | `APP_LORA_FREQ_HZ` |
-| `LORA_SF` | `9` | `APP_LORA_SF` |
-| `LORA_BW_KHZ` | `125` | `APP_LORA_BW_KHZ` |
+| `LORA_SF` | `7` | `APP_LORA_SF` |
+| `LORA_BW_KHZ` | `250` | `APP_LORA_BW_KHZ` |
 | `LORA_CR` | `5` (4/5) | fixed 4/5 |
 | `LORA_PREAMBLE` | `8` | `APP_LORA_PREAMBLE` |
 | `LORA_TX_POWER_DBM` | `14` | `APP_LORA_TX_POWER_DBM` (own, need not match) |
@@ -76,9 +76,35 @@ LoRa values **must equal** the firmware's `CONFIG_APP_LORA_*` (`master-node/Kcon
 | `LORA_TCXO_VOLTAGE` / `LORA_TCXO_DELAY_MS` | `1.8` / `5` | `dio3-tcxo-voltage` / `tcxo-power-startup-delay-ms` in `boards/xiao_ble.overlay` (`none` = crystal module) |
 | `MAX_BODY_BYTES` / `MAX_PARTS` | `1000000` / `10000` | receiver limits |
 | `GPIO_CHIP`, `PIN_RESET/BUSY/RF_SW`, `SPI_BUS/DEVICE/HZ` | `/dev/gpiochip0`, 22/23/24, 0/0/2 MHz | — |
+| `EVENT_LINK_TIMEOUT_S` | `3600` | how long an ENTRY waits for its IMAGE (and vice versa) |
+| `BATTERY_LOW_PERCENT` | `20` | battery reports at/below this are logged as WARNING |
 | `LOG_LEVEL` | `INFO` | — |
 
 EU868 note: 869.4–869.65 MHz allows 10 % duty cycle, 868.0–868.6 MHz only 1 %. Both sides enforce their own limit.
+
+## What the router does with the messages (not only logging)
+
+One PIR detection on the master node produces two messages with the **same `message_id`**:
+`ENTRY` (small JSON, sent first) and, minutes later, `IMAGE` (raw JPEG). `events.py` (`EventLinker`) joins
+them by `(device_id, message_id)` and appends one line per visit to `<LOG_DIR>/events.jsonl`:
+
+| `status` | Meaning |
+|---|---|
+| `complete` | ENTRY and IMAGE received; `image_file` names the JPEG in `IMAGE_DIR` (`dev<ID>_<msgid>.jpg`) |
+| `entry_only` | ENTRY without picture: written at once if the master said `image_expected:false` (previous picture still on air), otherwise after `EVENT_LINK_TIMEOUT_S` |
+| `image_only` | IMAGE whose ENTRY never arrived within `EVENT_LINK_TIMEOUT_S` |
+
+The order of arrival does not matter. Raw messages are still stored: JPEGs in `IMAGE_DIR`, every ENTRY/TELEMETRY
+JSON in `<LOG_DIR>/telemetry.jsonl`. `EventLinker(on_event=...)` is the hook for the future HTTP forwarding.
+
+Battery report (TELEMETRY, sent once a day at the time set in the master's menuconfig):
+
+```json
+{"type":"battery","status":"ok","master":{"percent":87,"battery_mv":4012,"adc_mv":1190},"camera":{"percent":73,"battery_mv":7620,"adc_mv":1905}}
+{"type":"battery_error","status":"error","master":{"percent":87,"battery_mv":4012,"adc_mv":1190},"camera":{"error":"no_report"}}
+```
+
+A level at or below `BATTERY_LOW_PERCENT` and every `"error"` entry is logged as a WARNING.
 
 ## Message delivery contract
 
@@ -139,6 +165,8 @@ All frames repeat the same `(device_id, original_kind, message_id, part_count, t
 | `router.py` | rules: only END queues feedback, RX quiet period, duty-cycle gate |
 | `airtime.py` | time-on-air (identical integer math as the C side) and duty cycle |
 | `sx1262.py` | SX1262 driver (spidev + libgpiod v2) |
+| `events.py` | links ENTRY + IMAGE of one visit by message_id -> `events.jsonl` |
+| `storage.py` | writes JPEGs and JSON records, feeds the linker, checks battery reports |
 | `__main__.py` | radio loop, `--selfcheck` |
 
 ## Tests
