@@ -1,7 +1,9 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
-const { downloadImage } = require('../services/imageService');
+const {
+    saveUploadedImage
+} = require('../services/imageService');
 const { getImageById, saveImageMetadata, getAllImages } = require('../services/imageRepository');
 const { enforceStorageLimit } = require('../services/storageService');
 const { sendAlertInBackground } = require('../notifier');
@@ -9,39 +11,70 @@ const { photoAlert } = require('../notifier/alerts');
 
 const router = express.Router();
 
-router.post('/', async (req, res) => {
-    const eventTimestamp = new Date();
 
-    try {
-        const imageUrl = process.env.ROUTER_IMAGE_URL;
+router.post(
+    '/:entranceId',
+    express.raw({
+        type: 'image/jpeg',
+        limit: Number(process.env.IMAGE_MAX_BYTES || 10485760),
+    }),
+    async (req, res) => {
+        const { entranceId } = req.params;
+        let result;
 
-        const result = await downloadImage(imageUrl);
+        if (!/^\d{1,10}$/.test(entranceId) || Number(entranceId) > 4294967295) {
+            return res.status(400).json({
+                status: 'error',
+                message: 'entrance_id must be an unsigned 32-bit integer',
+            });
+        }
 
-        await enforceStorageLimit(result.size, result.filePath);
+        if (!req.body || !req.body.length) {
+            return res.status(400).json({
+                status: 'error',
+                message: 'Send a JPEG with Content-Type: image/jpeg',
+            });
+        }
 
-        const image = await saveImageMetadata(
-            result.filePath,
-            eventTimestamp
-        );
+        try {
+            result = await saveUploadedImage(req.body);
 
-        sendAlertInBackground(photoAlert(eventTimestamp, result.filePath));
+            await enforceStorageLimit(result.size, result.filePath);
 
-        res.status(200).json({
-            status: 'success',
-            image,
-            filename: result.filename,
-            size: result.size,
-        });
+            const savedImage = await saveImageMetadata(
+                result.filePath,
+                entranceId
+            );
 
-    } catch (error) {
-        console.error('Image processing failed:', error);
+            const image = await getImageById(savedImage.id);
+            const eventTimestamp = new Date(image.event_timestamp);
 
-        res.status(500).json({
-            status: 'error',
-            message: error.message,
-        });
+            sendAlertInBackground(
+                photoAlert(eventTimestamp, result.filePath)
+            );
+
+            res.status(201).json({
+                status: 'success',
+                image,
+                filename: result.filename,
+                size: result.size,
+            });
+
+        } catch (error) {
+            console.error('Image processing failed:', error);
+
+            if (result?.filePath) {
+                await fs.promises.unlink(result.filePath).catch(() => {});
+            }
+
+            res.status(500).json({
+                status: 'error',
+                message: error.message,
+            });
+        }
     }
-});
+);
+
 
 router.get('/', async (req, res) => {
     try {
@@ -81,47 +114,6 @@ router.get('/', async (req, res) => {
         res.status(500).json({
             status: 'error',
             message: 'Failed to fetch images',
-        });
-    }
-});
-
-router.get('/storage', async (req, res) => {
-    try {
-        const imageDir = process.env.IMAGE_DIR || '/data/images';
-
-        const getDirectorySize = (dir) => {
-            let totalSize = 0;
-
-            const entries = fs.readdirSync(dir, { withFileTypes: true });
-
-            for (const entry of entries) {
-                const fullPath = path.join(dir, entry.name);
-
-                if (entry.isDirectory()) {
-                    totalSize += getDirectorySize(fullPath);
-                } else if (entry.isFile()) {
-                    totalSize += fs.statSync(fullPath).size;
-                }
-            }
-
-            return totalSize;
-        };
-
-        const sizeBytes = getDirectorySize(imageDir);
-
-        res.status(200).json({
-            status: 'success',
-            sizeBytes,
-            sizeMB: Number((sizeBytes / (1024 * 1024)).toFixed(2)),
-            sizeGB: Number((sizeBytes / (1024 * 1024 * 1024)).toFixed(3))
-        });
-
-    } catch (error) {
-        console.error('Failed to calculate image storage:', error);
-
-        res.status(500).json({
-            status: 'error',
-            message: 'Failed to calculate image storage'
         });
     }
 });
