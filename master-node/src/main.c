@@ -10,6 +10,7 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/drivers/adc.h>
 
 #include "camera_node.h"
 #include "cam_wake.h"
@@ -55,6 +56,73 @@ static K_SEM_DEFINE(event_sem, 0, 1);
 static atomic_t requests;
 
 #define PIR_DEBOUNCE_MS 300
+
+#define BATTERY_NODE DT_PATH(zephyr_user)
+
+static const struct gpio_dt_spec battery_enable =
+    GPIO_DT_SPEC_GET(BATTERY_NODE, battery_enable_gpios);
+
+static const struct adc_dt_spec battery_adc =
+    ADC_DT_SPEC_GET_BY_NAME(BATTERY_NODE, battery);
+
+
+int16_t sample;
+	struct adc_sequence seq = {
+		.buffer = &sample,
+		.buffer_size = sizeof(sample)
+	};
+
+int config_local_battery(){
+	if(!gpio_is_ready_dt(&battery_enable) || !adc_is_ready_dt(&battery_adc)) return -ENODEV;
+	if(gpio_pin_configure_dt(&battery_enable, GPIO_OUTPUT_ACTIVE) < 0) return -1;
+
+	if(adc_channel_setup_dt(&battery_adc) < 0) return -1;
+	if(adc_sequence_init_dt(&battery_adc, &seq) < 0) return -1;
+
+	return 0;
+}
+int read_local_battery(struct battery_info *out){
+	if(out == NULL) return -EINVAL;
+
+	//if(!gpio_is_ready_dt(&battery_enable) || !adc_is_ready_dt(&battery_adc)) return -ENODEV;
+
+	//if(gpio_pin_configure_dt(&battery_enable, GPIO_OUTPUT_ACTIVE) < 0) return -1;
+
+	k_msleep(2);
+
+	//if(adc_channel_setup_dt(&battery_adc) < 0) return -1;
+
+	//int16_t sample;
+	//struct adc_sequence seq = {
+	//	.buffer = &sample,
+	//	.buffer_size = sizof(sample)
+	//};
+
+	//if(adc_sequence_init_dt(&battery_adc, &seq) < 0) return -1;
+
+	int32_t mv = sample;
+	if(adc_raw_to_millivolts_dt(&battery_adc, &mv) < 0) return -1;
+
+	if(mv <0) mv = 0;
+
+	uint32_t battery = ((uint32_t)mv * 1510U + 25U) / 510U;
+	uint8_t perc;
+
+	if(battery <= 3300){
+		perc = 0;
+	} else if(battery >= 4200){
+		perc = 100;
+	} else {
+		perc = (uint8_t)((battery - 3300)/900*100);
+	}
+
+	out->percent = perc;
+	out->adc_mv = (uint16_t)battery;
+	out->battery_mv = (uint16_t)mv;
+
+	return 0;
+}
+
 
 /* PIR input change callback: debounced; wakes the main thread. */
 static void trigger_isr(const struct device *port, struct gpio_callback *cb, uint32_t pins)
@@ -143,6 +211,11 @@ int main(void)
     LOG_WRN("No wall clock: noon alarm unarmed; sync with noon_clock_set_local_time()");
 #endif
 
+    if (!config_local_battery()){
+		LOG_ERR("battery reading confiuration failed");
+		return -EINVAL;
+	}
+
     while(true) { //nie zgadzam się na żadne for(;;)
         LOG_INF("sleeping until PIR / RTC event");
         k_sem_take(&event_sem, K_FOREVER);
@@ -194,6 +267,7 @@ int main(void)
 					counter_test = 1;
 				} else {
 					struct battery_info bat;
+                    struct battery_info loc;
 
 					if (read_battery(&bat)) {
 						LOG_DBG("camera node battery: %u %% (%u mV)", bat.percent, bat.battery_mv);
@@ -201,6 +275,10 @@ int main(void)
 
 						if (lerr != 0 && lerr != -ENOTSUP) {
 							LOG_ERR("battery report not queued for LoRa: %d", lerr);
+						}
+					}
+                    if (read_local_battery(&loc)) {
+						LOG_DBG("nrf node battery: %u %%(%u mV)", loc.percent, loc.battery_mv);
 						}
 					}
 					counter_test = 0;

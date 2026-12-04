@@ -13,6 +13,9 @@
 #include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
 #include <zephyr/dt-bindings/i2c/i2c.h>
 
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+
 / {
 	aliases {
 		lora0 = &lora0;
@@ -93,9 +96,33 @@
     };
 };
 
+&adc {
+    status = "okay";
+
+    #address-cells = <1>;
+    #size-cells = <0>;
+
+    channel@7 {
+        reg = <7>;
+
+        zephyr,gain = "ADC_GAIN_1_6";
+        zephyr,reference = "ADC_REF_INTERNAL";
+
+        zephyr,acquisition-time =
+            <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+
+        zephyr,input-positive = <NRF_SAADC_AIN7>;
+        zephyr,resolution = <12>;
+    };
+};
+
 / {
 	zephyr,user {
 		pir-gpios = <&pcf8575 4 GPIO_ACTIVE_HIGH>;
 		cam-wake-gpios = <&pcf8575 6 GPIO_ACTIVE_LOW>;
+
+        battery-enable-gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+        io-channels = <&adc 7>;
+        io-channel-names = "battery";
 	};
 };
