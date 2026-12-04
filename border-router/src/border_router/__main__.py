@@ -57,8 +57,11 @@ def main(argv: list[str] | None = None) -> int:
         radio.close()
         return 0 if res["sync_ok"] else 1
 
+    from .forwarder import Forwarder
     from .storage import Storage
-    store = Storage(os.environ.get("IMAGE_DIR", "/data/images"), os.environ.get("LOG_DIR", "/data/logs"),
+    forwarder = Forwarder(cfg.backend_url, timeout_s=cfg.http_timeout_s)
+    forwarder.start()
+    store = Storage(os.environ.get("LOG_DIR", "/data/logs"), forwarder,
                     cfg.event_link_timeout_s, cfg.battery_low_percent)
     router = Router(cfg.rx_quiet_s,
                     DutyCycle(cfg.duty_percent) if cfg.duty_percent < 100 else None,
@@ -92,7 +95,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     finally:
         radio.close()
-        log.info("stopped; %d message(s) received OK", router.messages_ok)
+        forwarder.stop()
+        log.info("stopped; %d message(s) received OK, %d forwarded, %d dropped",
+                 router.messages_ok, forwarder.sent, forwarder.dropped)
     return 0
 
 

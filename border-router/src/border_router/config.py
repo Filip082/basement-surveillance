@@ -51,6 +51,8 @@ class Config:
     log_level: str
     event_link_timeout_s: float   # ENTRY without IMAGE (or vice versa) is closed after this
     battery_low_percent: int
+    backend_url: str              # e.g. http://backend:8000 (compose service name)
+    http_timeout_s: float
 
     @property
     def phy(self) -> Phy:
@@ -83,6 +85,8 @@ class Config:
             log_level=os.environ.get("LOG_LEVEL", "INFO").upper(),
             event_link_timeout_s=_float("EVENT_LINK_TIMEOUT_S", 3600),
             battery_low_percent=_int("BATTERY_LOW_PERCENT", 20),
+            backend_url=os.environ.get("BACKEND_URL", "http://backend:8000"),
+            http_timeout_s=_float("HTTP_TIMEOUT_S", 15),
         )
         if cfg.bw_khz not in (125, 250, 500) or not 7 <= cfg.sf <= 12 or not 5 <= cfg.cr <= 8:
             raise ValueError("LORA_BW_KHZ must be 125/250/500, LORA_SF 7..12, LORA_CR 5..8")

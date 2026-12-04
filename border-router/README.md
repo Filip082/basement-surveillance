@@ -4,9 +4,9 @@ Python **3.15** service connecting a Raspberry Pi 4B and Seeed Wio-SX1262 to an 
 
 This directory is the `border-router/` component of the larger [basement-surveillance project](../README.md). Run the container through the repository-root [`docker-compose.yml`](../docker-compose.yml), one directory above this README. The stack includes the backend, database and frontend; the router is enabled through the optional `hardware` profile.
 
-> **Current status: LoRa demo.** The router receives, reassembles, CRC-checks and **logs** messages and answers ACK/NACK.
-> HTTP forwarding and the SQLite outbox are not implemented yet (see "Next steps"). Message kind `7 DEMO` (raw text,
-> used by the nRF "Hello world" demo) is only logged, never forwarded.
+> **Current status:** the router receives, reassembles, CRC-checks messages, answers ACK/NACK and **forwards** them to
+> the backend over HTTP (`forwarder.py`, in-memory queue; the SQLite outbox is not implemented yet, see "Next steps").
+> Message kind `7 DEMO` (raw text, used by the nRF "Hello world" demo) is only logged, never forwarded.
 
 ## Wiring (Wio-SX1262 → Raspberry Pi 4B)
 
@@ -78,6 +78,8 @@ LoRa values **must equal** the firmware's `CONFIG_APP_LORA_*` (`master-node/Kcon
 | `GPIO_CHIP`, `PIN_RESET/BUSY/RF_SW`, `SPI_BUS/DEVICE/HZ` | `/dev/gpiochip0`, 22/23/24, 0/0/2 MHz | — |
 | `EVENT_LINK_TIMEOUT_S` | `3600` | how long an ENTRY waits for its IMAGE (and vice versa) |
 | `BATTERY_LOW_PERCENT` | `20` | battery reports at/below this are logged as WARNING |
+| `BACKEND_URL` | `http://backend:8000` | set in `docker-compose.yml` from `PORT` |
+| `HTTP_TIMEOUT_S` | `15` | per-request timeout |
 | `LOG_LEVEL` | `INFO` | — |
 
 EU868 note: 869.4–869.65 MHz allows 10 % duty cycle, 868.0–868.6 MHz only 1 %. Both sides enforce their own limit.
@@ -90,12 +92,12 @@ them by `(device_id, message_id)` and appends one line per visit to `<LOG_DIR>/e
 
 | `status` | Meaning |
 |---|---|
-| `complete` | ENTRY and IMAGE received; `image_file` names the JPEG in `IMAGE_DIR` (`dev<ID>_<msgid>.jpg`) |
+| `complete` | ENTRY and IMAGE received; `image_file` is a label `dev<ID>_<msgid>.jpg` (the router stores no pictures) |
 | `entry_only` | ENTRY without picture: written at once if the master said `image_expected:false` (previous picture still on air), otherwise after `EVENT_LINK_TIMEOUT_S` |
 | `image_only` | IMAGE whose ENTRY never arrived within `EVENT_LINK_TIMEOUT_S` |
 
-The order of arrival does not matter. Raw messages are still stored: JPEGs in `IMAGE_DIR`, every ENTRY/TELEMETRY
-JSON in `<LOG_DIR>/telemetry.jsonl`. `EventLinker(on_event=...)` is the hook for the future HTTP forwarding.
+The order of arrival does not matter. `events.jsonl` is a local diagnostic log only; the backend does its own
+joining on `entrance_id` (= `message_id`). Every ENTRY/TELEMETRY JSON is also appended to `<LOG_DIR>/telemetry.jsonl`.
 
 Battery report (TELEMETRY, sent once a day at the time set in the master's menuconfig):
 
@@ -166,7 +168,8 @@ All frames repeat the same `(device_id, original_kind, message_id, part_count, t
 | `airtime.py` | time-on-air (identical integer math as the C side) and duty cycle |
 | `sx1262.py` | SX1262 driver (spidev + libgpiod v2) |
 | `events.py` | links ENTRY + IMAGE of one visit by message_id -> `events.jsonl` |
-| `storage.py` | writes JPEGs and JSON records, feeds the linker, checks battery reports |
+| `storage.py` | forwards every complete message, logs JSON records, feeds the linker, checks battery reports |
+| `forwarder.py` | HTTP POSTs to the backend from a worker thread, FIFO, retries with backoff |
 | `__main__.py` | radio loop, `--selfcheck` |
 
 ## Tests
@@ -178,12 +181,19 @@ python -m pytest border-router/tests   # unit tests + C-sender-vs-Python-router 
 
 ## Next steps
 
-SQLite fragment store + HTTP outbox (`BACKEND_URL`), forwarding of ENTRY/IMAGE/TELEMETRY, frame authentication (HMAC), persistent message-id counter on the nodes.
+SQLite fragment store + persistent HTTP outbox (the current queue is lost on restart), frame authentication (HMAC).
 
 
-## Stored messages
+## Forwarding to the backend
 
-Completed `IMAGE` messages are written to `IMAGE_DIR` (default `/data/images`) as `dev<ID>_<msgid>.jpg`; `ENTRY`
-and `TELEMETRY` JSON messages are appended to `LOG_DIR/telemetry.jsonl` (default `/data/logs`). In `docker-compose.yml`
-these are the `images` and `telemetry-logs` volumes (e.g. `docker compose cp border-router:/data/images/. ./pictures`).
-HTTP forwarding to the backend is still to do.
+Each complete, CRC-checked message is queued at once and POSTed by one worker thread, in arrival order:
+
+| Message | Request |
+|---|---|
+| ENTRY | `POST {BACKEND_URL}/entrance/<message_id>` (no body; the backend's receive time is the event time) |
+| IMAGE | `POST {BACKEND_URL}/images/<message_id>`, `Content-Type: image/jpeg`, raw JPEG |
+| TELEMETRY (battery) | `POST {BACKEND_URL}/telemetry`, `{"id":"dev<ID>-master","battery":87}`, one per node with a `percent` |
+
+`message_id` is sent in decimal. Network errors, timeouts, 5xx, 408 and 429 are retried with backoff (1 s doubling to
+60 s); any other 4xx is logged and dropped. Pictures are not stored on the router; ENTRY/TELEMETRY JSON is still
+appended to `<LOG_DIR>/telemetry.jsonl` (`telemetry-logs` volume) for diagnostics.

@@ -23,7 +23,7 @@ class Clock:
 
 def make(tmp_path, timeout=100.0):
     clk = Clock()
-    return Storage(tmp_path / "i", tmp_path / "l", link_timeout_s=timeout, clock=clk), clk
+    return Storage(tmp_path / "l", link_timeout_s=timeout, clock=clk), clk
 
 
 def test_entry_then_image_are_linked_by_message_id(tmp_path):
@@ -35,7 +35,6 @@ def test_entry_then_image_are_linked_by_message_id(tmp_path):
     (rec,) = records(tmp_path)
     assert rec["status"] == "complete" and rec["message_id"] == 0xCAFEBABE
     assert rec["image_file"] == "dev1_cafebabe.jpg" and rec["entry"]["image_expected"] is True
-    assert (tmp_path / "i" / rec["image_file"]).read_bytes() == JPEG
 
 
 def test_image_before_entry_is_still_linked(tmp_path):
