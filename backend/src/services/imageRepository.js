@@ -21,10 +21,10 @@ async function getAllImages(from = null, to = null) {
             images.id,
             images.file_path,
             images.entrance_id,
-            entrances.timestamp AS event_timestamp,
+            COALESCE(entrances.timestamp, images.created_at) AS event_timestamp,
             images.created_at
         FROM images
-        JOIN entrances ON images.entrance_id = entrances.entrance_id
+        LEFT JOIN entrances ON images.entrance_id = entrances.entrance_id
     `;
 
     const conditions = [];
@@ -32,19 +32,19 @@ async function getAllImages(from = null, to = null) {
 
     if (from) {
         values.push(from);
-        conditions.push(`entrances.timestamp >= $${values.length}::timestamptz`);
+        conditions.push(`COALESCE(entrances.timestamp, images.created_at) >= $${values.length}::timestamptz`);
     }
 
     if (to) {
         values.push(to);
-        conditions.push(`entrances.timestamp <= $${values.length}::timestamptz`);
+        conditions.push(`COALESCE(entrances.timestamp, images.created_at) <= $${values.length}::timestamptz`);
     }
 
     if (conditions.length > 0) {
         query += ` WHERE ${conditions.join(' AND ')}`;
     }
 
-    query += ` ORDER BY entrances.timestamp DESC`;
+    query += ` ORDER BY COALESCE(entrances.timestamp, images.created_at) DESC`;
 
     const result = await pool.query(query, values);
 
@@ -57,10 +57,10 @@ async function getImageById(id) {
             images.id,
             images.file_path,
             images.entrance_id,
-            entrances.timestamp AS event_timestamp,
+            COALESCE(entrances.timestamp, images.created_at) AS event_timestamp,
             images.created_at
         FROM images
-        JOIN entrances ON images.entrance_id = entrances.entrance_id
+        LEFT JOIN entrances ON images.entrance_id = entrances.entrance_id
         WHERE images.id = $1
     `;
 
@@ -87,11 +87,11 @@ async function getOldestImage() {
             images.id,
             images.file_path,
             images.entrance_id,
-            entrances.timestamp AS event_timestamp,
+            COALESCE(entrances.timestamp, images.created_at) AS event_timestamp,
             images.created_at
         FROM images
-        JOIN entrances ON images.entrance_id = entrances.entrance_id
-        ORDER BY entrances.timestamp ASC, images.created_at ASC, images.id ASC
+        LEFT JOIN entrances ON images.entrance_id = entrances.entrance_id
+        ORDER BY COALESCE(entrances.timestamp, images.created_at) ASC, images.created_at ASC, images.id ASC
         LIMIT 1
     `;
 

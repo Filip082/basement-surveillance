@@ -1,5 +1,7 @@
 CREATE TABLE IF NOT EXISTS entrances (
-    entrance_id TEXT PRIMARY KEY,
+    id BIGSERIAL PRIMARY KEY,
+    entrance_id BIGINT NOT NULL UNIQUE
+        CHECK (entrance_id BETWEEN 0 AND 4294967295),
     timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -10,7 +12,8 @@ ON entrances(timestamp);
 CREATE TABLE IF NOT EXISTS images (
     id BIGSERIAL PRIMARY KEY,
     file_path TEXT NOT NULL,
-    entrance_id TEXT NOT NULL REFERENCES entrances(entrance_id),
+    entrance_id BIGINT NOT NULL
+        CHECK (entrance_id BETWEEN 0 AND 4294967295),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

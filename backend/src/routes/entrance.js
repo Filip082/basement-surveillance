@@ -7,30 +7,44 @@ const { entranceAlert } = require('../notifier/alerts');
 
 const router = express.Router();
 
-router.post('/', async (req, res) => {
-    const { entrance_id: entranceId } = req.body;
+router.post('/:entranceId', async (req, res) => {
+    const { entranceId } = req.params;
 
-    if (
-        typeof entranceId !== 'string' ||
-        entranceId.trim().length === 0
-    ) {
+    if (!/^\d{1,10}$/.test(entranceId) || Number(entranceId) > 4294967295) {
         return res.status(400).json({
             status: 'error',
-            message: 'entrance_id is required',
+            message: 'entrance_id must be an unsigned 32-bit integer',
         });
     }
 
     try {
-        const result = await pool.query(
+        const inserted = await pool.query(
             `
                 INSERT INTO entrances (entrance_id)
                 VALUES ($1)
+                ON CONFLICT (entrance_id) DO NOTHING
                 RETURNING entrance_id, timestamp
             `,
-            [entranceId.trim()]
+            [entranceId]
         );
 
-        const entrance = result.rows[0];
+        // Duplicate = device retry after a lost ACK: reply OK, don't alert again
+        if (inserted.rows.length === 0) {
+            const existing = await pool.query(
+                'SELECT entrance_id, timestamp FROM entrances WHERE entrance_id = $1',
+                [entranceId]
+            );
+            const entrance = existing.rows[0];
+
+            return res.status(200).json({
+                status: 'ok',
+                entrance_id: entrance.entrance_id,
+                event_timestamp: new Date(entrance.timestamp).toISOString(),
+                duplicate: true,
+            });
+        }
+
+        const entrance = inserted.rows[0];
         const eventTimestamp = new Date(entrance.timestamp);
 
         console.log(

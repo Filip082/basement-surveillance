@@ -22,10 +22,10 @@ router.post(
         const { entranceId } = req.params;
         let result;
 
-        if (!/^[\w-]+$/.test(entranceId)) {
+        if (!/^\d{1,10}$/.test(entranceId) || Number(entranceId) > 4294967295) {
             return res.status(400).json({
                 status: 'error',
-                message: 'Invalid entrance_id',
+                message: 'entrance_id must be an unsigned 32-bit integer',
             });
         }
 
@@ -65,13 +65,6 @@ router.post(
 
             if (result?.filePath) {
                 await fs.promises.unlink(result.filePath).catch(() => {});
-            }
-
-            if (error.code === '23503') {
-                return res.status(404).json({
-                    status: 'error',
-                    message: 'Entrance not found',
-                });
             }
 
             res.status(500).json({
@@ -121,47 +114,6 @@ router.get('/', async (req, res) => {
         res.status(500).json({
             status: 'error',
             message: 'Failed to fetch images',
-        });
-    }
-});
-
-router.get('/storage', async (req, res) => {
-    try {
-        const imageDir = process.env.IMAGE_DIR || '/data/images';
-
-        const getDirectorySize = (dir) => {
-            let totalSize = 0;
-
-            const entries = fs.readdirSync(dir, { withFileTypes: true });
-
-            for (const entry of entries) {
-                const fullPath = path.join(dir, entry.name);
-
-                if (entry.isDirectory()) {
-                    totalSize += getDirectorySize(fullPath);
-                } else if (entry.isFile()) {
-                    totalSize += fs.statSync(fullPath).size;
-                }
-            }
-
-            return totalSize;
-        };
-
-        const sizeBytes = getDirectorySize(imageDir);
-
-        res.status(200).json({
-            status: 'success',
-            sizeBytes,
-            sizeMB: Number((sizeBytes / (1024 * 1024)).toFixed(2)),
-            sizeGB: Number((sizeBytes / (1024 * 1024 * 1024)).toFixed(3))
-        });
-
-    } catch (error) {
-        console.error('Failed to calculate image storage:', error);
-
-        res.status(500).json({
-            status: 'error',
-            message: 'Failed to calculate image storage'
         });
     }
 });
