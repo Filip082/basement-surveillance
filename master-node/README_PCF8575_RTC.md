@@ -1,4 +1,11 @@
-# PCF8575 + PIR + pora 12:00 (XIAO nRF52840)
+# PCF8575 + PIR + alarm RTC (XIAO nRF52840)
+
+> **Aktualizacja:** alarm o stalej godzinie 12:00 (`noon_clock`) zostal zastapiony przez `rtc_alarm`.
+> Godzine alarmu ustawia sie w `west build -t menuconfig` (`APP_BATTERY_ALARM_HOUR/MINUTE/SECOND`), a po
+> alarmie nRF mierzy wlasna bateria i pyta kamere o jej baterie (`read_battery()`), po czym wysyla raport
+> przez LoRa. Impuls 80 ms na P06 juz **nie** jest wysylany. Pliki `noon_clock.*` nie istnieja; opisy
+> "12:00" ponizej dotycza starszej wersji. Zobacz sekcje "LoRa uplink" w `README.md`.
+
 
 ## Zmienione pliki
 

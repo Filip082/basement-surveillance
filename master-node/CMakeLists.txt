@@ -16,7 +16,8 @@ target_sources(app PRIVATE
     src/camera_link.c
     src/image_store.c
     src/cam_wake.c
-    src/noon_clock.c
+    src/rtc_alarm.c
+    src/battery.c
 )
 
 # LoRa link + demo (needs the lora0 devicetree alias, i.e. the XIAO overlay)

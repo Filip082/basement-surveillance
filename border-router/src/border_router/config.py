@@ -49,6 +49,8 @@ class Config:
     pin_busy: int
     pin_rf_sw: int
     log_level: str
+    event_link_timeout_s: float   # ENTRY without IMAGE (or vice versa) is closed after this
+    battery_low_percent: int
 
     @property
     def phy(self) -> Phy:
@@ -58,8 +60,8 @@ class Config:
     def from_env(cls) -> "Config":
         cfg = cls(
             frequency_hz=_int("LORA_FREQUENCY_HZ", 869_525_000),
-            sf=_int("LORA_SF", 9),
-            bw_khz=_int("LORA_BW_KHZ", 125),
+            sf=_int("LORA_SF", 7),
+            bw_khz=_int("LORA_BW_KHZ", 250),
             cr=_int("LORA_CR", 5),
             preamble=_int("LORA_PREAMBLE", 8),
             tx_power_dbm=_int("LORA_TX_POWER_DBM", 14),
@@ -79,6 +81,8 @@ class Config:
             pin_busy=_int("PIN_BUSY", 23),
             pin_rf_sw=_int("PIN_RF_SW", 24),
             log_level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+            event_link_timeout_s=_float("EVENT_LINK_TIMEOUT_S", 3600),
+            battery_low_percent=_int("BATTERY_LOW_PERCENT", 20),
         )
         if cfg.bw_khz not in (125, 250, 500) or not 7 <= cfg.sf <= 12 or not 5 <= cfg.cr <= 8:
             raise ValueError("LORA_BW_KHZ must be 125/250/500, LORA_SF 7..12, LORA_CR 5..8")

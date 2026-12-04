@@ -2,8 +2,15 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * PIR is connected to PCF8575 P04, and the expander /INT line wakes the nRF.
- * Camera image reception remains in camera_node.c. The 12:00 event uses
- * a Zephyr timer after the local clock has been synchronized.
+ * Camera image reception remains in camera_node.c.
+ *
+ * Two kinds of events wake main():
+ *
+ *  PIR   -> ENTRY over LoRa (new message_id N), THEN take_image(), then the picture over
+ *           LoRa with the same id N. The border router links both by N.
+ *  RTC   -> at the time set in menuconfig (APP_BATTERY_ALARM_*): read the master's own
+ *           battery and the camera node's battery (read_battery()); when both are known one
+ *           telemetry message goes out, if one failed a "reading problem" message goes out.
  */
 
 #include <errno.h>
@@ -11,9 +18,9 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include "battery.h"
 #include "camera_node.h"
-#include "cam_wake.h"
-#include "noon_clock.h"
+#include "rtc_alarm.h"
 
 #include "lora/lora_uplink.h"   /* no-op stubs when the uplink is not built */
 #if IS_ENABLED(CONFIG_APP_LORA_DEMO)
@@ -24,9 +31,7 @@ LOG_MODULE_REGISTER(master_node, LOG_LEVEL_DBG);
 
 /* ------------------------------------------------------------------------
  * MAIN LOGIC (PIR / camera / battery / RTC). It is disabled only while the LoRa
- * demo is on (CONFIG_APP_LORA_DEMO=y, default n). With CONFIG_APP_LORA_UPLINK=y
- * (default) the picture from get_image() and the battery report are also sent
- * over LoRa; the rest is unchanged.
+ * demo is on (CONFIG_APP_LORA_DEMO=y, default n).
  * ------------------------------------------------------------------------ */
 #if !IS_ENABLED(CONFIG_APP_LORA_DEMO)
 
@@ -50,8 +55,8 @@ static const struct gpio_dt_spec pir = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), pi
 static struct gpio_callback pir_cb_data;
 static K_SEM_DEFINE(event_sem, 0, 1);
 
-#define REQ_IMAGE 0
-#define REQ_NOON  1
+#define REQ_IMAGE   0
+#define REQ_BATTERY 1
 static atomic_t requests;
 
 #define PIR_DEBOUNCE_MS 300
@@ -93,6 +98,66 @@ static int input_init(const struct gpio_dt_spec *spec, struct gpio_callback *cb,
     );
 }
 
+/* PIR detected: ENTRY first (message_id N), only then the picture, sent with the same N. */
+static void handle_visit(void)
+{
+	uint32_t id;
+	const bool busy = lora_uplink_image_busy();
+
+	/* While the previous picture is still on air (minutes) the camera is left alone:
+	 * take_image() would overwrite it. The visit is still reported, without a picture. */
+	int err = lora_uplink_send_entry(&id, !busy, busy ? 0 : CONFIG_APP_ENTRY_WAIT_S);
+
+	if (err != 0 && err != -ENOTSUP) {
+		LOG_WRN("ENTRY 0x%08x not confirmed by the router (%d), taking the picture anyway", id, err);
+	}
+	if (busy) {
+		LOG_WRN("previous picture is still being sent over LoRa: no picture for ENTRY 0x%08x", id);
+		return;
+	}
+
+	if (!take_image()) {
+		LOG_WRN("no picture for ENTRY 0x%08x", id);
+		return;
+	}
+	const struct stored_image *img = get_image();
+
+	if (img == NULL) {
+		return;
+	}
+	LOG_DBG("image ready: %u bytes, %s", img->len, image_status_str(img->status));
+
+	err = lora_uplink_submit_image(img, id);
+	if (err != 0 && err != -ENOTSUP) {
+		LOG_ERR("picture for ENTRY 0x%08x not queued for LoRa: %d", id, err);
+	}
+}
+
+/* RTC alarm: both batteries, one report. A node that cannot be read is reported as a problem. */
+static void handle_battery_alarm(void)
+{
+	struct battery_report rep = {0};
+
+	rep.master_err = read_own_battery(&rep.master);
+	if (rep.master_err != 0) {
+		LOG_ERR("master battery not read: %d", rep.master_err);
+	}
+
+	for (int attempt = 1; attempt <= CONFIG_APP_BATTERY_CAMERA_ATTEMPTS && !rep.camera_ok; attempt++) {
+		rep.camera_ok = read_battery(&rep.camera);
+		if (!rep.camera_ok) {
+			LOG_WRN("camera battery not read (attempt %d/%d)", attempt,
+				CONFIG_APP_BATTERY_CAMERA_ATTEMPTS);
+		}
+	}
+
+	int err = lora_uplink_submit_battery(&rep);
+
+	if (err != 0 && err != -ENOTSUP) {
+		LOG_ERR("battery report not queued for LoRa: %d", err);
+	}
+}
+
 #endif /* !CONFIG_APP_LORA_DEMO */
 
 int main(void)
@@ -104,7 +169,6 @@ int main(void)
     return 0;
 #else
     LOG_INF("master-node up on %s", CONFIG_BOARD_TARGET);
-	int counter_test = 0;
 
     /* PCF8575 is initialized by Zephyr. Its /INT line is on XIAO D0. */
     if (!gpio_is_ready_dt(&status_led) ||
@@ -129,28 +193,28 @@ int main(void)
         return initial_pir;
     }
 
-    if (noon_clock_init(&event_sem, &requests, REQ_NOON) != 0) {
-        LOG_ERR("RTC timer initialization failed");
+    if (rtc_alarm_init(&event_sem, &requests, REQ_BATTERY) != 0) {
+        LOG_ERR("RTC alarm initialization failed");
         return -EINVAL;
     }
 
 #if CONFIG_APP_RTC_BOOT_HOUR >= 0
-    /* Demonstration only: requires an actually known local time at power-on. */
-    (void)noon_clock_set_local_time(CONFIG_APP_RTC_BOOT_HOUR,
-                                    CONFIG_APP_RTC_BOOT_MINUTE,
-                                    CONFIG_APP_RTC_BOOT_SECOND);
+    /* Requires an actually known local time at power-on. */
+    (void)rtc_alarm_set_local_time(CONFIG_APP_RTC_BOOT_HOUR,
+                                   CONFIG_APP_RTC_BOOT_MINUTE,
+                                   CONFIG_APP_RTC_BOOT_SECOND);
 #else
-    LOG_WRN("No wall clock: noon alarm unarmed; sync with noon_clock_set_local_time()");
+    LOG_WRN("No wall clock: battery alarm unarmed; sync with rtc_alarm_set_local_time()");
 #endif
 
-    while(true) { //nie zgadzam się na żadne for(;;)
+    while (true) {
         LOG_INF("sleeping until PIR / RTC event");
         k_sem_take(&event_sem, K_FOREVER);
 
-        /* Timeout callback does not access I2C. Handle the alarm here. */
-        if (atomic_test_and_clear_bit(&requests, REQ_NOON)) {
-            LOG_INF("RTC noon alarm: camera wake pulse 80 ms");
-            cam_wake_pulse(80);
+        /* The alarm callback does not touch I2C/BLE/LoRa; the work is done here. */
+        if (atomic_test_and_clear_bit(&requests, REQ_BATTERY)) {
+            LOG_INF("RTC alarm: battery report (master + camera node)");
+            handle_battery_alarm();
         }
 
         if (atomic_test_and_clear_bit(&requests, REQ_IMAGE)) {
@@ -160,57 +224,16 @@ int main(void)
             if (pir_state < 0) {
                 LOG_ERR("PIR read failed: %d", pir_state);
             } else if (pir_state == 1) {
+                LOG_DBG("PIR detected.");
                 /* Preserve the LED indication on a valid interrupt. */
                 (void)gpio_pin_set_dt(&status_led, 1);
                 (void)k_work_reschedule(&status_led_off_work, K_SECONDS(2));
 
-                /* take_image(): unchanged BLE, 30 ms low on PCF8575 P06
-                 * (CONFIG_APP_IMAGE_WAKE_PULSE_MS=30 on XIAO only). */
-                /*if (take_image()) {
-                    const struct stored_image *img = get_image();
-                    if (img != NULL) {
-                        // >>> picture is in RAM: img->data, img->len, img->status. <<< 
-                        LOG_INF("image ready: %u bytes, %s", img->len,
-                                image_status_str(img->status));
-                    }
-                }*/
-				if (counter_test == 0) {
-					if (lora_uplink_image_busy()) {
-						/* take_image() would overwrite the picture still being sent */
-						LOG_WRN("previous picture is still being sent over LoRa: trigger skipped");
-					} else if (take_image()) {
-						const struct stored_image *img = get_image();
-						if (img != NULL) {
-							// >>> picture is in RAM: img->data, img->len, img->status. <<< 
-							LOG_DBG("image ready: %u bytes, %s", img->len,
-									image_status_str(img->status));
-							int lerr = lora_uplink_submit_image(img);
-
-							if (lerr != 0 && lerr != -ENOTSUP) {
-								LOG_ERR("picture not queued for LoRa: %d", lerr);
-							}
-						}
-					}
-					counter_test = 1;
-				} else {
-					struct battery_info bat;
-
-					if (read_battery(&bat)) {
-						LOG_DBG("camera node battery: %u %% (%u mV)", bat.percent, bat.battery_mv);
-						int lerr = lora_uplink_submit_battery(&bat);
-
-						if (lerr != 0 && lerr != -ENOTSUP) {
-							LOG_ERR("battery report not queued for LoRa: %d", lerr);
-						}
-					}
-					counter_test = 0;
-				}
+                handle_visit();
             } else {
                 LOG_DBG("PCF interrupt ignored: PIR is LOW");
             }
-		   LOG_DBG("PIR detected.");
         }
-
     }
     return 0;
 #endif /* CONFIG_APP_LORA_DEMO */

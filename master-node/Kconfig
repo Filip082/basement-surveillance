@@ -58,25 +58,76 @@ config APP_PROGRESS_LOG_BYTES
 	default 8192
 	range 512 100000
 
+menu "Daily battery report (RTC alarm)"
+
+config APP_BATTERY_ALARM_HOUR
+	int "Alarm time: hour (0-23)"
+	range 0 23
+	default 12
+	help
+	  Every day at HH:MM:SS (local time) the RTC alarm wakes the nRF. It then measures its
+	  own battery, asks the camera node for its battery (read_battery()) and sends the
+	  result over LoRa. If one of the two cannot be read, a "reading problem" message is
+	  sent instead. Needs a known time of day: see "Local hour at boot".
+
+config APP_BATTERY_ALARM_MINUTE
+	int "Alarm time: minute (0-59)"
+	range 0 59
+	default 0
+
+config APP_BATTERY_ALARM_SECOND
+	int "Alarm time: second (0-59)"
+	range 0 59
+	default 0
+
 config APP_RTC_BOOT_HOUR
-    int "Local hour at boot (-1: unknown, do not arm noon alarm)"
-    range -1 23
-    default -1
-    help
-      The nRF52840 has a low-frequency RTC counter, NOT a battery-backed
-      calendar clock. Set the hour/minute/second only if the current local
-      time at firmware START is known. For an accurate noon alarm, call
-      noon_clock_set_local_time() from a trusted time source after boot.
+	int "Local hour at boot (-1: unknown, alarm stays unarmed)"
+	range -1 23
+	default -1
+	help
+	  The nRF52840 RTC is a counter, NOT a battery-backed calendar clock. The alarm can only
+	  be placed at a time of day if the current time is known: set it here if you know the
+	  time at which the firmware starts, or call rtc_alarm_set_local_time() from a trusted
+	  time source (RTC chip, USB host...) after boot. Test: boot time 11:59:50 and alarm
+	  12:00:00 -> the report starts 10 s after power-on.
 
 config APP_RTC_BOOT_MINUTE
-    int "Local minute at boot (testing/initial synchronization)"
-    range 0 59
-    default 0
+	int "Local minute at boot"
+	range 0 59
+	default 0
 
 config APP_RTC_BOOT_SECOND
-    int "Local second at boot (testing/initial synchronization)"
-    range 0 59
-    default 0
+	int "Local second at boot"
+	range 0 59
+	default 0
+
+config APP_BATTERY_CAMERA_ATTEMPTS
+	int "Attempts to read the camera node's battery before reporting a problem"
+	range 1 5
+	default 2
+
+config APP_VBAT_R_TOP_OHMS
+	int "Master battery divider: upper resistor (ohms)"
+	default 1000000
+	help
+	  XIAO nRF52840: 1 MOhm from BAT+ to the ADC pin (P0.31).
+
+config APP_VBAT_R_BOTTOM_OHMS
+	int "Master battery divider: lower resistor (ohms)"
+	default 510000
+	help
+	  XIAO nRF52840: 510 kOhm from the ADC pin to GND.
+
+endmenu
+
+config APP_ENTRY_WAIT_S
+	int "After a PIR detection: seconds to wait for the ENTRY message to be delivered before taking the picture"
+	range 1 300
+	default 60
+	help
+	  The ENTRY (small, one radio frame) goes out first; the camera is woken after it was
+	  acknowledged by the border router or given up. If the router does not answer within
+	  this time the picture is taken anyway.
 
 config APP_AUTO_REPAIR
 	bool "Forget the stored bond and pair again when the camera lost its key"
@@ -109,10 +160,11 @@ config APP_LORA_UPLINK
 	depends on APP_LORA && !APP_LORA_DEMO
 	default y
 	help
-	  After take_image() the picture goes to the border router as an IMAGE message
-	  (raw JPEG) followed by a small ENTRY message (detection result, JSON); every
-	  successful read_battery() is sent as a TELEMETRY message (JSON). The work runs in
-	  its own thread because a picture needs minutes on air.
+	  A PIR detection is sent to the border router as a small ENTRY message (JSON) FIRST;
+	  then the camera is asked for a picture, which follows as an IMAGE message (raw JPEG)
+	  with the same message id. The daily battery report (master + camera node) is sent as
+	  a TELEMETRY message (JSON). The work runs in its own thread because a picture needs
+	  minutes on air.
 
 if APP_LORA
 
@@ -188,8 +240,8 @@ config APP_LORA_UPLINK_STACK
 	range 2048 16384
 
 config APP_LORA_UPLINK_QUEUE
-	int "Uplink queue length (pending battery reports + one picture)"
-	default 4
+	int "Uplink queue length (pending entries, battery reports + one picture)"
+	default 8
 	range 2 32
 
 config APP_LORA_UPLINK_RETRIES
@@ -201,6 +253,18 @@ config APP_LORA_UPLINK_RETRY_DELAY_S
 	int "Pause before such a retry (s)"
 	default 30
 	range 1 3600
+
+config APP_LORA_ENTRY_RETRIES
+	int "Extra attempts for an ENTRY message that failed (same message id)"
+	default 1
+	range 0 10
+	help
+	  Kept small: the camera is only woken after the ENTRY was delivered or given up.
+
+config APP_LORA_ENTRY_RETRY_DELAY_S
+	int "Pause before such an ENTRY retry (s)"
+	default 2
+	range 1 600
 
 config APP_LORA_DEMO_PERIOD_S
 	int "Demo: seconds between messages (counted after the ACK)"

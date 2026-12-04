@@ -6,7 +6,8 @@
 > Glowny watek reaguje na PIR i zdarzenie RTC, nie na przyciski testowe.
 > Nie zmieniono BLE ani funkcji `read_battery()`; ponizszy opis przyciskow
 > dotyczy starszej wersji demonstracyjnej. Aktualne polaczenia sa w
-> `README_PCF8575_RTC.md`.
+> `README_PCF8575_RTC.md`. **Aktualny przeplyw (PIR -> ENTRY -> zdjecie -> IMAGE, dzienny raport
+> baterii z alarmu RTC) opisuje sekcja "LoRa uplink" na koncu tego pliku.**
 
 Zephyr v4.4.2 firmware that **wakes the camera node, receives its picture over
 Bluetooth LE and keeps it in RAM**. Developed on the **nRF5340 DK**, to be ported to the
@@ -134,7 +135,9 @@ Camera node settings: `NODE_WAKE_ACTIVE_LOW=y`, `NODE_BLE_DEVICE_NAME` = `APP_CA
 | `Kconfig.sysbuild`, `sysbuild.cmake`       | nRF5340 only: also builds the network-core Bluetooth controller|
 | `sysbuild/hci_ipc.conf`                    | Options for that network-core image                            |
 | `src/camera_node.c/.h`                     | **Public API**: `take_image()`, `get_image()`                  |
-| `src/main.c`                               | Example caller: trigger input, loop                            |
+| `src/main.c`                               | PIR -> ENTRY + picture, RTC alarm -> battery report            |
+| `src/battery.c/.h`                         | Master's own battery (ADC), `read_own_battery()`               |
+| `src/rtc_alarm.c/.h`                       | Daily alarm at the menuconfig time                             |
 | `src/camera_link.c/.h`                     | The whole BLE session (scan -> pair -> receive -> ACK)         |
 | `src/image_store.c/.h`                     | RAM picture buffer                                             |
 | `src/cam_wake.c/.h`                        | Wake line to the camera node                                   |
@@ -146,11 +149,14 @@ Open the folder in the dev container (see below), then:
 ```bash
 # nRF5340 DK: two images (app core + network core), needs --sysbuild
 west update --narrow -o=--depth=1
-west build -b nrf5340dk/nrf5340/cpuapp --sysbuild -p
+west build -b nrf5340dk/nrf5340/cpuapp --sysbuild 
 
 # XIAO nRF52840 (final hardware): single image
 west update --narrow -o=--depth=1
-west build -b xiao_ble -p
+west build -b xiao_ble 
+
+# menuconfig
+LC_ALL=C.UTF-8 west build -t menuconfig
 ```
 
 Use `-p` (pristine) when you switch boards. The two targets use separate board files, so
@@ -317,22 +323,56 @@ Everything board specific is in `boards/`. Final steps:
 * Throughput depends on MTU/data-length on both sides; first runs will show the real B/s in the log.
 
 
-## LoRa uplink: pictures and battery (default build)
+## LoRa uplink: visitors, pictures and battery (default build)
 
-`CONFIG_APP_LORA_DEMO` is now `n`; with `CONFIG_APP_LORA_UPLINK=y` (default) `main.c` keeps all its
-logic and additionally hands results to `src/lora/lora_uplink.c`:
+`CONFIG_APP_LORA_DEMO` is `n`; with `CONFIG_APP_LORA_UPLINK=y` (default) `main.c` hands its results to
+`src/lora/lora_uplink.c`. Two flows:
 
-| Event in `main.c` | LoRa message |
+**1. PIR detection: ENTRY first, then the picture, same `message_id`**
+
+```
+PIR  -> ENTRY  {"type":"entry","message_id":N,"image_expected":true}   (small, 1 radio frame)
+        wait until the router ACKed it (max APP_ENTRY_WAIT_S; the picture is taken even if it did not)
+     -> take_image() (BLE, camera node)
+     -> IMAGE  raw JPEG, message_id = N   (minutes on air; sent by the uplink thread)
+```
+
+The border router links ENTRY and IMAGE by `(device_id, message_id)` (see `../border-router/README.md`).
+While a previous picture is still on air the camera is not asked again: the visit is still reported as an ENTRY
+with `"image_expected":false`. The camera's detection result (face/human counts) is still logged on the nRF but is
+no longer sent over LoRa, because the ENTRY goes out before the picture exists.
+
+**2. Daily battery report (RTC alarm)**
+
+`west build -t menuconfig` -> "Daily battery report (RTC alarm)":
+
+| Option | Meaning |
 |---|---|
-| `take_image()` ok -> `get_image()` | `IMAGE` (raw JPEG), then `ENTRY` JSON `{"image_message_id","status","human_count","face_count","width","height","image_bytes"}` |
-| `read_battery()` ok | `TELEMETRY` JSON `{"type":"battery","battery_percent","battery_mv","adc_mv"}` |
+| `APP_BATTERY_ALARM_HOUR/MINUTE/SECOND` | time of day of the alarm (default 12:00:00) |
+| `APP_RTC_BOOT_HOUR/MINUTE/SECOND` | the local time at which the firmware starts (`-1` = unknown, alarm unarmed) |
+| `APP_BATTERY_CAMERA_ATTEMPTS` | tries to read the camera's battery before reporting a problem |
 
-Sending runs in its own thread (`lora_uplink`), so PIR/BLE are not blocked. The picture is not copied:
-while it is on air (`lora_uplink_image_busy()`), further picture triggers are skipped with a warning;
-battery reports are queued (`APP_LORA_UPLINK_QUEUE`). A failed message is retried
-`APP_LORA_UPLINK_RETRIES` times with the same message id. The demo is still available with
+The nRF52840 has no calendar clock, so the alarm needs a known time of day. Quick test: boot time `11:59:50`,
+alarm `12:00:00` and power the board on at that moment: the report starts 10 s later. A real clock source should call
+`rtc_alarm_set_local_time()` after boot (`src/rtc_alarm.h`). The `k_timer` fires every 24 h and wakes `main()`.
+
+At the alarm `main()` reads the master's own battery (`read_own_battery()`, `src/battery.c`: ADC on P0.31, divider
+enabled through P0.14) and the camera node's (`read_battery()`, BLE). One TELEMETRY message follows:
+
+```json
+{"type":"battery","status":"ok","master":{"percent":87,"battery_mv":4012,"adc_mv":1190},"camera":{"percent":73,"battery_mv":7620,"adc_mv":1905}}
+{"type":"battery_error","status":"error","master":{"percent":87,"battery_mv":4012,"adc_mv":1190},"camera":{"error":"no_report"}}
+```
+
+Error names: master `adc_failed`, `voltage_out_of_range` (battery missing), `not_supported` (nRF5340 DK); camera `no_report`
+(not paired yet, no answer over BLE). The 1 MOhm / 510 kOhm divider values are in menuconfig
+(`APP_VBAT_R_TOP_OHMS` / `APP_VBAT_R_BOTTOM_OHMS`).
+
+Sending runs in its own thread (`lora_uplink`), so PIR/BLE are not blocked. The picture is not copied: while it is on
+air (`lora_uplink_image_busy()`) no new picture is taken. Failed messages are retried with the same message id
+(`APP_LORA_UPLINK_RETRIES` for pictures/battery, `APP_LORA_ENTRY_RETRIES` for ENTRY). The demo is still available with
 `CONFIG_APP_LORA_DEMO=y`.
 
 **Transfer time** (200 B fragments, 10 % duty cycle, 60 KB picture): SF9/125 kHz about 55 min,
-SF7/125 about 17 min, SF7/250 about 9 min. Change `APP_LORA_SF` / `APP_LORA_BW_KHZ` here AND
-`LORA_SF` / `LORA_BW_KHZ` in the router `.env`.
+SF7/125 about 17 min, SF7/250 about 9 min. The project uses SF7 / 250 kHz: `APP_LORA_SF` / `APP_LORA_BW_KHZ` here
+(set in `prj.conf`) and `LORA_SF=7` / `LORA_BW_KHZ=250` in the router `.env`.
