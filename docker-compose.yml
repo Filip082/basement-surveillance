@@ -70,14 +70,16 @@ services:
     devices:
       - /dev/spidev0.0:/dev/spidev0.0
       - /dev/gpiochip0:/dev/gpiochip0
+    environment:
+      - BACKEND_URL=http://backend:${PORT}
     volumes:
-      # received pictures (*.jpg) and battery/entry records (telemetry.jsonl); same volumes as the backend
-      - images:/data/images
+      # local diagnostic log only (telemetry.jsonl, events.jsonl); pictures go to the backend over HTTP
       - telemetry-logs:/data/logs
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
-    # Stores what it receives in the volumes above. Add `depends_on: [backend]` once HTTP forwarding exists.
+    depends_on:
+      - backend
 
 volumes:
   db-data:
